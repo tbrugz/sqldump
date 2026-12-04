@@ -302,16 +302,27 @@ public abstract class BaseImporter extends AbstractFailable implements Importer 
 		if(colType!=null) {
 			if(colType.equals("int")) {
 				try {
-					stmt.setInt(index+1, Integer.parseInt(value.trim()));
+					int i = Integer.parseInt(value);
+					stmt.setInt(index+1, i);
+					//log.debug("setStmtValue: i="+i);
 				}
 				catch(NumberFormatException e) {
-					stmt.setString(index+1, null);
-					/*if(onErrorIntValue!=null) {
-						stmt.setInt(index+1, onErrorIntValue);
+					//log.warn("setStmtValue: e="+e);
+					try {
+						double d = Double.parseDouble(value);
+						stmt.setInt(index+1, (int) d);
+						//log.debug("setStmtValue: d="+((int) d));
 					}
-					else {
-						throw e;
-					}*/
+					catch(NumberFormatException e2) {
+						stmt.setString(index+1, null);
+						//log.warn("setStmtValue: index [="+(index+1)+"]: "+value+" ex: "+e2);
+						/*if(onErrorIntValue!=null) {
+							stmt.setInt(index+1, onErrorIntValue);
+						}
+						else {
+							throw e;
+						}*/
+					}
 				}
 			}
 			else if(colType.equals("double")) {

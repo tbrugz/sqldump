@@ -774,7 +774,7 @@ public abstract class AbstractImporter extends BaseFileImporter implements Impor
 		}
 		
 		if(log.isDebugEnabled()) {
-			log.debug("parts[count="+counter.input+"; parts="+parts.length+"]: "+Arrays.asList(parts)+" ; columnTypes="+columnTypes);
+			log.debug("parts[count="+counter.input+"; parts="+parts.length+"]: "+Arrays.asList(parts)); //+" ; columnTypes="+columnTypes);
 		}
 		
 		/*

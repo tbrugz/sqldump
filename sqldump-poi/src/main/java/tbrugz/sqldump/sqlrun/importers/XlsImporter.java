@@ -121,6 +121,8 @@ public class XlsImporter extends BaseFileImporter {
 			boolean tableCreated = false;
 			boolean statementBeforeExecuted = false;
 			
+			log.debug("importStream: columnTypes="+columnTypes);
+
 			// iterating xls': https://poi.apache.org/components/spreadsheet/quick-guide.html#Iterator
 			for (Row row : sheet) {
 				counter.input++;
@@ -139,6 +141,10 @@ public class XlsImporter extends BaseFileImporter {
 					else {
 						parts.add(getValue(cell));
 					}
+				}
+
+				if(log.isDebugEnabled()) {
+					log.debug("parts[count="+counter.input+"; parts="+parts.size()+"]: "+parts);
 				}
 
 				//log.info(is1stLine+";"+hasHeaderLine+";"+use1stLineAsColNames+"\nnames = "+columnNames+"\ntypes = "+columnTypes);
