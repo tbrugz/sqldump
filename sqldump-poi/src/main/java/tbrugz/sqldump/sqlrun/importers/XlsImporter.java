@@ -310,12 +310,11 @@ public class XlsImporter extends BaseFileImporter {
 	}
 
 	boolean hasRequiredColumnWithNull(List<Object> parts) {
-		if(skipLineOnNullCols==null) { return false; }
-		/*if(skipLineOnNullColsIdxs==null) {
-			initSkipLineOnNullColsIdxs();
-		}*/
+		if(skipLineOnNullColsIdxs==null) { return false; }
+		int len = parts.size();
 		for(int i=0;i<skipLineOnNullColsIdxs.length;i++) {
-			if(parts.get(skipLineOnNullColsIdxs[i])==null) {
+			int idx = skipLineOnNullColsIdxs[i];
+			if(len<=idx || parts.get(idx)==null) {
 				//log.debug("hasRequiredColumnWithNull["+skipLineOnNullColsIdxs[i]+"] is null");
 				return true;
 			}

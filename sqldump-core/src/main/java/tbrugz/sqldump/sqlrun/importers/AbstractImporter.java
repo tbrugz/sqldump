@@ -971,12 +971,11 @@ public abstract class AbstractImporter extends BaseFileImporter implements Impor
 	}
 
 	boolean hasRequiredColumnWithNull(String[] parts) {
-		if(skipLineOnNullCols==null) { return false; }
-		/*if(skipLineOnNullColsIdxs==null) {
-			initSkipLineOnNullColsIdxs();
-		}*/
+		if(skipLineOnNullColsIdxs==null) { return false; }
+		int len = parts.length;
 		for(int i=0;i<skipLineOnNullColsIdxs.length;i++) {
-			if(parts[skipLineOnNullColsIdxs[i]]==null) {
+			int idx = skipLineOnNullColsIdxs[i];
+			if(len<=idx || parts[idx]==null) {
 				return true;
 			}
 		}

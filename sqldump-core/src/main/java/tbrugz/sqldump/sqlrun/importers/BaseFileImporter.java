@@ -63,20 +63,36 @@ public abstract class BaseFileImporter extends BaseImporter {
 
 	void initSkipLineOnNullColsIdxs() {
 		if(skipLineOnNullCols==null) { return; }
-		skipLineOnNullColsIdxs = new int[skipLineOnNullCols.size()];
+		int[] indexes = new int[skipLineOnNullCols.size()];
+		boolean onError = false;
 		int i=0;
 		for(String s: skipLineOnNullCols) {
 			if(Utils.isInteger(s)) {
-				skipLineOnNullColsIdxs[i++] = Integer.parseInt(s)-1; //1-based index
+				indexes[i++] = Integer.parseInt(s)-1; //1-based index
 			}
 			else if(columnNames!=null){
 				int idx = columnNames.indexOf(s);
-				skipLineOnNullColsIdxs[i++] = idx;
+				if(idx<0) {
+					String message = "skip-line-on-null-cols: unknown column: "+s;
+					log.error(message);
+					if(failonerror) {
+						throw new IllegalArgumentException(message);
+					}
+					onError = true;
+				}
+				indexes[i++] = idx;
 			}
 			else {
-				throw new IllegalStateException("unknown column: "+s);
+				String message = "skip-line-on-null-cols: unknown column: "+s;
+				log.error(message);
+				if(failonerror) {
+					throw new IllegalStateException(message);
+				}
+				onError = true;
 			}
 		}
+		if(onError) { return; }
+		skipLineOnNullColsIdxs = indexes;
 		log.info("skip-line-on-null-cols: cols="+skipLineOnNullCols+" indexes="+Arrays.toString(skipLineOnNullColsIdxs));
 	}
 	
