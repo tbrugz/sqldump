@@ -225,6 +225,7 @@ public abstract class AbstractImporter extends BaseFileImporter implements Impor
 		SUFFIX_RECORDDELIMITER,
 		Constants.SUFFIX_SKIP_N,
 		SUFFIX_SKIP_REGEX,
+		Constants.SUFFIX_SKIP_ON_NULL_COLS,
 		SUFFIX_URLMESSAGEBODY,
 		SUFFIX_URLMETHOD,
 		SUFFIX_X_COMMIT_EACH_X_ROWS,
@@ -828,13 +829,17 @@ public abstract class AbstractImporter extends BaseFileImporter implements Impor
 			}
 		}
 
+		boolean shouldSkip = false;
 		// after or before "if(counter.input==0 || mustSetupSQLStatement )"?
 		if(is1stloop && skipHeaderN>counter.input) {
-			counter.input++;
-			logNRows(counter);
-			return null;
+			shouldSkip = true;
 		}
 		if(skipLineRegex!=null && skipLineRegex.matcher(line).find()) {
+			shouldSkip = true;
+		}
+		shouldSkip = shouldSkip || hasRequiredColumnWithNull(parts);
+
+		if(shouldSkip) {
 			counter.input++;
 			logNRows(counter);
 			return null;
@@ -963,6 +968,19 @@ public abstract class AbstractImporter extends BaseFileImporter implements Impor
 		}
 		logNRows(counter);
 		return true;
+	}
+
+	boolean hasRequiredColumnWithNull(String[] parts) {
+		if(skipLineOnNullCols==null) { return false; }
+		/*if(skipLineOnNullColsIdxs==null) {
+			initSkipLineOnNullColsIdxs();
+		}*/
+		for(int i=0;i<skipLineOnNullColsIdxs.length;i++) {
+			if(parts[skipLineOnNullColsIdxs[i]]==null) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	void logNRows(IOCounter counter) {

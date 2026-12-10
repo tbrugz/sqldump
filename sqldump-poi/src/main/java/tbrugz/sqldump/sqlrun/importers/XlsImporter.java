@@ -213,7 +213,10 @@ public class XlsImporter extends BaseFileImporter {
 						}
 					}
 
-					if(!rowError || !ignoreRowWithWrongNumberOfColumns) {
+					//skip line if column X is null
+					boolean shouldSkip = hasRequiredColumnWithNull(parts);
+
+					if(!shouldSkip && (!rowError || !ignoreRowWithWrongNumberOfColumns)) {
 						int bindPos = 0;
 						for(int i=0;i<columnTypes.size();i++) {
 							Object s = parts.get(i);
@@ -258,6 +261,7 @@ public class XlsImporter extends BaseFileImporter {
 			}
 		}
 		catch (Exception e) {
+			log.warn("Error in importStream: processedLines: "+counter.input+" ; importedRows: "+counter.output);
 			throw new RuntimeException(e);
 		}
 		
@@ -303,6 +307,21 @@ public class XlsImporter extends BaseFileImporter {
 			return "double";
 		}
 		return "string";
+	}
+
+	boolean hasRequiredColumnWithNull(List<Object> parts) {
+		if(skipLineOnNullCols==null) { return false; }
+		/*if(skipLineOnNullColsIdxs==null) {
+			initSkipLineOnNullColsIdxs();
+		}*/
+		for(int i=0;i<skipLineOnNullColsIdxs.length;i++) {
+			if(parts.get(skipLineOnNullColsIdxs[i])==null) {
+				//log.debug("hasRequiredColumnWithNull["+skipLineOnNullColsIdxs[i]+"] is null");
+				return true;
+			}
+		}
+		//log.debug("hasRequiredColumnWithNull not null parts="+parts);
+		return false;
 	}
 
 }
