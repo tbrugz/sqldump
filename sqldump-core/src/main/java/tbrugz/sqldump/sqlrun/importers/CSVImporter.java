@@ -17,8 +17,8 @@ public class CSVImporter extends AbstractImporter {
 
 	public static final String SUFFIX_COLUMNDELIMITER = "columndelimiter";
 	static final String SUFFIX_EMPTY_STRING_AS_NULL = "emptystringasnull";
-	static final String SUFFIX_NULL_CONSTANT = "nullconstant";
-	static final String SUFFIX_NULL_CONSTANTS = "nullconstants";
+	public static final String SUFFIX_NULL_CONSTANT = "nullconstant";
+	public static final String SUFFIX_NULL_CONSTANTS = "nullconstants";
 	
 	static final String DOUBLEQUOTE = "\"";
 
