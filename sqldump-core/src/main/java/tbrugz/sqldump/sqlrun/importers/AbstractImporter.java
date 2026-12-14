@@ -670,6 +670,9 @@ public abstract class AbstractImporter extends BaseFileImporter implements Impor
 
 						}
 					}
+					if(use1stLineAsColNames && !colNamesSetupDone) {
+						setupAfterColNamesUnchangeable();
+					}
 				} //while (importthisline)
 				
 			}
@@ -791,11 +794,20 @@ public abstract class AbstractImporter extends BaseFileImporter implements Impor
 		}
 		*/
 
-		if(counter.input==0 || mustSetupSQLStatement ) {
+		if(counter.input==0 || mustSetupSQLStatement) {
 			boolean tabeJustCreated = false;
+			boolean headerJustRead = false;
 			if(statementBefore!=null && !statementBeforeExecuted) {
 				executeStatementBefore();
 				statementBeforeExecuted = true;
+			}
+			if(use1stLineAsColNames && !colNamesSetupDone) {
+				columnNames = new ArrayList<String>();
+				for(int i=0;i<parts.length;i++) {
+					columnNames.add(String.valueOf(parts[i]));
+				}
+				log.info(Constants.SUFFIX_1ST_LINE_AS_COLUMN_NAMES+": colnames: "+columnNames);
+				headerJustRead = true;
 			}
 			if(doCreateTable && !tableCreated) {
 				int colCount = finalColumnCount!=null ? finalColumnCount : parts.length; 
@@ -804,14 +816,10 @@ public abstract class AbstractImporter extends BaseFileImporter implements Impor
 
 				if(use1stLineAsColNames) {
 					// setup statement...
-					columnNames = new ArrayList<String>();
-					for(int i=0;i<parts.length;i++) {
-						columnNames.add(String.valueOf(parts[i]));
-					}
 					finalColumnTypes = getFinalColumnTypes(columnTypes);
 					//finalColumnNames = new ArrayList<String>(columnNames);
 					finalColumnNames = getFinalColumnNames(columnTypes, columnNames);
-					log.info(Constants.SUFFIX_1ST_LINE_AS_COLUMN_NAMES+": colnames: "+columnNames);
+					//log.info(Constants.SUFFIX_1ST_LINE_AS_COLUMN_NAMES+": colnames: "+columnNames);
 				}
 
 				createTable();
@@ -823,9 +831,9 @@ public abstract class AbstractImporter extends BaseFileImporter implements Impor
 			
 			if(tabeJustCreated) {
 				tableCreated = true;
-				if(use1stLineAsColNames) {
-					return null;
-				}
+			}
+			if(headerJustRead) {
+				return null;
 			}
 		}
 

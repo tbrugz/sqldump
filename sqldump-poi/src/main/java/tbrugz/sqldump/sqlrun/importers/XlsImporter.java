@@ -41,7 +41,8 @@ public class XlsImporter extends BaseFileImporter {
 	boolean ignoreRowWithWrongNumberOfColumns = false; //XXX: add prop?
 	
 	static final String[] XLS_AUX_SUFFIXES = {
-		SUFFIX_SHEET_NUMBER, SUFFIX_SHEET_NAME, SUFFIX_1ST_LINE_IS_HEADER, Constants.SUFFIX_1ST_LINE_AS_COLUMN_NAMES, Constants.SUFFIX_DO_CREATE_TABLE
+		SUFFIX_SHEET_NUMBER, SUFFIX_SHEET_NAME, SUFFIX_1ST_LINE_IS_HEADER, Constants.SUFFIX_1ST_LINE_AS_COLUMN_NAMES,
+		Constants.SUFFIX_DO_CREATE_TABLE, Constants.SUFFIX_SKIP_ON_NULL_COLS
 	};
 	
 	@Override
@@ -69,6 +70,8 @@ public class XlsImporter extends BaseFileImporter {
 
 		if(!hasHeaderLine && use1stLineAsColNames) {
 			log.warn("using '"+Constants.SUFFIX_1ST_LINE_AS_COLUMN_NAMES+"' without '"+SUFFIX_1ST_LINE_IS_HEADER+"' is invalid - will be ignored");
+			use1stLineAsColNames = false;
+			setupAfterColNamesUnchangeable();
 		}
 	}
 
@@ -158,6 +161,9 @@ public class XlsImporter extends BaseFileImporter {
 						}
 						finalColumnNames = new ArrayList<String>(columnNames);
 						log.info(Constants.SUFFIX_1ST_LINE_AS_COLUMN_NAMES+": colnames: "+columnNames);
+						if(!colNamesSetupDone) {
+							setupAfterColNamesUnchangeable();
+						}
 					}
 				}
 				else {

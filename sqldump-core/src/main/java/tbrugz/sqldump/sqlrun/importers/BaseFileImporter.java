@@ -19,6 +19,7 @@ public abstract class BaseFileImporter extends BaseImporter {
 	String importFilesGlob = null;
 	List<String> skipLineOnNullCols;
 	int[] skipLineOnNullColsIdxs;
+	boolean colNamesSetupDone = false;
 
 	@Override
 	public void setProperties(Properties prop) {
@@ -37,7 +38,11 @@ public abstract class BaseFileImporter extends BaseImporter {
 			importFilesGlob = importFiles;
 		}
 		skipLineOnNullCols = Utils.getStringListFromProp(prop, prefix+Constants.SUFFIX_SKIP_ON_NULL_COLS, ",");
-		initSkipLineOnNullColsIdxs();
+		skipLineOnNullColsIdxs = null;
+		colNamesSetupDone = false;
+		if(!use1stLineAsColNames) {
+			setupAfterColNamesUnchangeable();
+		}
 	}
 	
 	@Override
@@ -61,16 +66,34 @@ public abstract class BaseFileImporter extends BaseImporter {
 		return ret;
 	}
 
-	void initSkipLineOnNullColsIdxs() {
-		if(skipLineOnNullCols==null) { return; }
+	void setupAfterColNamesUnchangeable() {
+		if(colNamesSetupDone) {
+			//log.warn("setupAfterColNamesUnchangeable: already initialized");
+			throw new IllegalStateException("setupAfterColNamesUnchangeable: already initialized");
+		}
+		colNamesSetupDone = true;
+		skipLineOnNullColsIdxs = getSkipLineOnNullColsIdxs(skipLineOnNullCols, columnNames, failonerror);
+	}
+
+	static int[] getSkipLineOnNullColsIdxs(List<String> skipLineOnNullCols, List<String> columnNames, boolean failonerror) {
+		if(skipLineOnNullCols==null) { return null; }
 		int[] indexes = new int[skipLineOnNullCols.size()];
 		boolean onError = false;
 		int i=0;
 		for(String s: skipLineOnNullCols) {
 			if(Utils.isInteger(s)) {
-				indexes[i++] = Integer.parseInt(s)-1; //1-based index
+				int idx = Integer.parseInt(s)-1; //1-based index
+				if(idx<0) {
+					String message = "skip-line-on-null-cols: invalid column index (must be >= 1): "+s;
+					log.error(message);
+					if(failonerror) {
+						throw new IllegalArgumentException(message);
+					}
+					onError = true;
+				}
+				indexes[i++] = idx;
 			}
-			else if(columnNames!=null){
+			else if(columnNames!=null) {
 				int idx = columnNames.indexOf(s);
 				if(idx<0) {
 					String message = "skip-line-on-null-cols: unknown column: "+s;
@@ -91,9 +114,9 @@ public abstract class BaseFileImporter extends BaseImporter {
 				onError = true;
 			}
 		}
-		if(onError) { return; }
-		skipLineOnNullColsIdxs = indexes;
-		log.info("skip-line-on-null-cols: cols="+skipLineOnNullCols+" indexes="+Arrays.toString(skipLineOnNullColsIdxs));
+		if(onError) { return null; }
+		log.info("skip-line-on-null-cols: cols="+skipLineOnNullCols+" indexes="+Arrays.toString(indexes));
+		return indexes;
 	}
 	
 }

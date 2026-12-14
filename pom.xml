@@ -238,6 +238,11 @@
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-surefire-plugin</artifactId>
           <version>${maven-surefire-plugin.version}</version>
+          <configuration>
+            <systemPropertyVariables>
+              <java.util.logging.SimpleFormatter.format>%1$tT.%1$tL %4$-7s [%3$s] %5$s%6$s%n</java.util.logging.SimpleFormatter.format>
+            </systemPropertyVariables>
+          </configuration>
         </plugin>
 
         <plugin>
