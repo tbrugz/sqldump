@@ -84,6 +84,7 @@
     <module>sqlmigrate</module>
     <module>utils4sqldump</module>
     <module>demo/sqldump-generic</module>
+    <module>sqldump-coverage</module>
   </modules>
 
   <licenses>

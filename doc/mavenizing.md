@@ -60,6 +60,17 @@ https://diffoscope.org/
 `git log --pretty=format:"- %s (%ad)%C(yellow)%d%Creset" --date=short --reverse v0.10^^..`
 
 
+## jacoco test coverage report
+
+run `mvn clean test jacoco:report` or `mvn jacoco:report`  
+then check: `target/site/jacoco/index.html`
+
+* aggregate test report
+
+run `mvn verify`  
+then check: `sqldump-coverage/target/site/jacoco-aggregate/index.html`
+
+
 ## maven goals & tips
 
 `mvn enforcer:display-info`  
