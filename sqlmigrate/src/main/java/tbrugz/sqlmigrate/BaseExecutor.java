@@ -3,7 +3,6 @@ package tbrugz.sqlmigrate;
 import java.io.IOException;
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Properties;
 
@@ -46,7 +45,7 @@ public abstract class BaseExecutor implements tbrugz.sqldump.def.Executor {
 			return;
 		}
 		try {
-			if(p!=null) {
+			/*if(p!=null) {
 				papp.putAll(p);
 				if(args!=null) {
 					String message = "args informed "+Arrays.asList(args)+" but won't be processed";
@@ -55,12 +54,13 @@ public abstract class BaseExecutor implements tbrugz.sqldump.def.Executor {
 					throw new IllegalStateException(message);
 					//}
 				}
-			}
-			else {
+			}*/
+			//else {
 				//args = preProcessArgs(args);
-				List<String> xtraArgs = CLIProcessor.init(getProductName(), args, getPropertiesFilename(), papp, false);
-				postProcessArgs(xtraArgs);
-			}
+			List<String> xtraArgs = CLIProcessor.init(getProductName(), args, getPropertiesFilename(), papp, false);
+			if(p!=null) { papp.putAll(p); }
+			postProcessArgs(xtraArgs);
+			//}
 			init(c);
 			if(conn==null) { return; }
 			doIt();

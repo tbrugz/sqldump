@@ -12,7 +12,7 @@ sqlmigrate has three main tasks (and one "aggregated" task):
 
 3. **migrate**: run migrations (*changes are performed in the database and the control table is updated accordingly*).
 
-4. **setup_and_migrate**: runs both *setup* and *migrate* tasks.
+4. **setup-and-migrate**: runs both *setup* and *migrate* tasks.
 
 Variables like the control table's name and migrations directory are usually defined in a properties file. An exemple file with the avaiable properties can be seen at [doc/sqlmigrate.template.properties](doc/sqlmigrate.template.properties).
 
@@ -75,9 +75,30 @@ Baseline properties:
 This task represents the main purpose of this tool. First if checks if the migration table has the needed columns. If not, the process halts (`setup` task needed). After that, pending migrations are executed.
 
 
-### `setup_and_migrate` task
+### `setup-and-migrate` task (or `setup_and_migrate`)
 
 Runs the **setup** task and the **migrate** task - in this order.
+
+
+importers
+---------
+
+Importer (`.properties`) files are processed like a sqlrun-importer execution. The importer to be used will be selected by the `import` property: it should have the desired file extension:
+
+- CSVImporter: `csv`, `ssv`, `scsv`, `tsv`, `psv`
+- XlsImporter: `xls`, `xlsx`
+
+Example of importer `.properties` file:
+
+```properties
+import=csv
+
+importfile=${propfilebasedir}/../data/dept.csv
+1st-line-as-column-names=true
+insertsql=insert into dept (id, name, parent_id) values ( ?, ?, ? )
+statement-before=delete from dept
+#statement-after=update dept set ...
+```
 
 
 command line

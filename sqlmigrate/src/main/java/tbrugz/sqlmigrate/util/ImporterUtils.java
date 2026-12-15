@@ -11,8 +11,8 @@ public class ImporterUtils {
 
 	public static final String PROP_IMPORT = "import";
 
-	static final String IMPORT_ID_CSV = "csv";
-	static final String IMPORT_ID_XLS = "xls";
+	//static final String IMPORT_ID_CSV = "csv";
+	//static final String IMPORT_ID_XLS = "xls";
 
 	public static Importer getImporter(File propertiesFile) throws IOException {
 		return getImporter(propertiesFile, null);
@@ -23,7 +23,9 @@ public class ImporterUtils {
 		ParametrizedProperties.loadFile(prop, propertiesFile);
 
 		String importerId = prop.getProperty(PROP_IMPORT);
-		Importer importer = getImporterById(importerId);
+		Importer importer = ImporterHelper.getImporterByFileExt(importerId);
+		//Importer importer = ImporterHelper.getImporterInstance(importerId);
+		//Importer importer = getImporterById(importerId);
 		if(failonerror!=null) {
 			importer.setFailOnError(failonerror);
 		}
@@ -32,7 +34,7 @@ public class ImporterUtils {
 		return importer;
 	}
 
-	static Importer getImporterById(String id) {
+	/*static Importer getImporterById(String id) {
 		if(IMPORT_ID_CSV.equals(id)) {
 			//return new CSVImporter();
 			return ImporterHelper.getImporterInstance(id);
@@ -43,6 +45,6 @@ public class ImporterUtils {
 		}
 		//XXX: ffc? regex?
 		throw new IllegalArgumentException("Unknown importer [id: "+id+"]");
-	}
+	}*/
 
 }

@@ -58,23 +58,35 @@ public class SqlMigrate extends BaseExecutor {
 		;
 
 		//static final String SETUP_PLUS_MIGRATE = "setup+migrate";
+		static final String STR_SETUP_AND_MIGRATE = "setup-and-migrate";
 		
 		public static MigrateAction get(String value) {
-			/*if(SETUP_PLUS_MIGRATE.equals(value)) {
+			if(STR_SETUP_AND_MIGRATE.equals(value)) {
 				return SETUP_AND_MIGRATE;
-			}*/
+			}
 			return MigrateAction.valueOf(value.toUpperCase());
 		}
 
+		/*
 		public String lower() {
 			return this.toString().toLowerCase();
 		}
+
+		public String cmd() {
+			if(this==SETUP_AND_MIGRATE) {
+				return "setup-and-migrate";
+			}
+			return this.toString().toLowerCase();
+		}
+		*/
 	}
 
+	/*
 	public static final String ACTION_SETUP = MigrateAction.SETUP.lower();
 	public static final String ACTION_SETUP_AND_MIGRATE = MigrateAction.SETUP_AND_MIGRATE.lower();
 	public static final String ACTION_STATUS = MigrateAction.STATUS.lower();
 	public static final String ACTION_MIGRATE = MigrateAction.MIGRATE.lower();
+	*/
 
 	static final boolean getChecksumForVersionedScripts = false;
 	
