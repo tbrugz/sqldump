@@ -594,20 +594,33 @@ public class SqlMigrate extends BaseExecutor {
 		
 		// show pending (updated) migrations
 		Set<String> intersect = MigrationIO.intersectSets(sdb, sio);
+		findUnmatchedChecksumScripts(umd, umfs, intersect, false);
+	}
+
+	static Set<String> findUnmatchedChecksumScripts(List<Migration> umd, List<Migration> umfs, Set<String> intersect, boolean failOnError) {
 		Set<String> unmatchedChecksumMigs = new TreeSet<>();
 		for(String s: intersect) {
 			List<Migration> mdbl = MigrationIO.getMigrationsFromScript(umd, s);
 			List<Migration> mfsl = MigrationIO.getMigrationsFromScript(umfs, s);
 			if(mdbl.size()!=1) {
-				log.warn("multiple or none migration in DB with script '"+s+"' [#"+mdbl.size()+"]");
+				String message = "multiple or none migration in DB with script '"+s+"' [#"+mdbl.size()+"]";
+				log.warn(message);
+				if(failOnError) {
+					throw new IllegalStateException(message);
+				}
 				continue;
 			}
 			if(mfsl.size()!=1) {
-				log.warn("multiple or none migration in filesystem with script '"+s+"' [#"+mfsl.size()+"]");
+				String message = "multiple or none migration in filesystem with script '"+s+"' [#"+mfsl.size()+"]";
+				log.warn(message);
+				if(failOnError) {
+					throw new IllegalStateException(message);
+				}
 				continue;
 			}
 			Migration mdb0 = mdbl.get(0);
 			Migration mfs0 = mfsl.get(0);
+			//log.debug("checking for changed checksum: "+s+" "+mdb0.getCrc32()+" / "+mfs0.getCrc32());
 			if(!mdb0.matchesChecksum(mfs0)) {
 				unmatchedChecksumMigs.add(s);
 				log.debug("script '"+s+"' has unmatching checksum: db="+mdb0.getChecksumString()+" ; fs="+mfs0.getChecksumString());
@@ -616,6 +629,7 @@ public class SqlMigrate extends BaseExecutor {
 		if(unmatchedChecksumMigs.size()>0) {
 			log.info(unmatchedChecksumMigs.size()+" pending (updated) repeatable migrations: "+unmatchedChecksumMigs);
 		}
+		return unmatchedChecksumMigs;
 	}
 	
 	/*
@@ -795,41 +809,8 @@ public class SqlMigrate extends BaseExecutor {
 		//log.debug("fs repeatables: "+sio);
 		Set<String> intersect = MigrationIO.intersectSets(sdb, sio);
 		log.debug("known repeatables [#"+intersect.size()+"]: "+intersect);
-		Set<String> unmatchedChecksumMigs = new TreeSet<>();
-		long countAlreadyExecuted = 0;
-		for(String s: intersect) {
-			List<Migration> mdbl = MigrationIO.getMigrationsFromScript(umd, s);
-			List<Migration> mfsl = MigrationIO.getMigrationsFromScript(umfs, s);
-			if(mdbl.size()!=1) {
-				String message = "multiple or none migration in DB with script '"+s+"' [#"+mdbl.size()+"]";
-				log.warn(message);
-				if(failonerror) {
-					throw new IllegalStateException(message);
-				}
-				continue;
-			}
-			if(mfsl.size()!=1) {
-				String message = "multiple or none migration in filesystem with script '"+s+"' [#"+mfsl.size()+"]";
-				log.warn(message);
-				if(failonerror) {
-					throw new IllegalStateException(message);
-				}
-				continue;
-			}
-			Migration mdb0 = mdbl.get(0);
-			Migration mfs0 = mfsl.get(0);
-			//log.debug("checking for changed checksum: "+s+" "+mdb0.getCrc32()+" / "+mfs0.getCrc32());
-			if(!mdb0.matchesChecksum(mfs0)) {
-				unmatchedChecksumMigs.add(s);
-				log.debug("script '"+s+"' has unmatching checksum: db="+mdb0.getChecksumString()+" ; fs="+mfs0.getChecksumString());
-			}
-			else {
-				countAlreadyExecuted++;
-			}
-		}
-		if(unmatchedChecksumMigs.size()>0) {
-			log.info(unmatchedChecksumMigs.size()+" pending (updated) repeatable migrations: "+unmatchedChecksumMigs);
-		}
+		Set<String> unmatchedChecksumMigs = findUnmatchedChecksumScripts(umd, umfs, intersect, failonerror);
+		long countAlreadyExecuted = intersect.size() - unmatchedChecksumMigs.size();
 		
 		// execute all pending migrations
 		Set<String> allPendingMigs = new TreeSet<>();
