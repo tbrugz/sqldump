@@ -74,6 +74,14 @@ public class TestUtil {
 		}
 	}
 
+	public static long get1stLongValue(Connection conn, String sql) throws SQLException {
+		try (Statement stmt = conn.createStatement()) {
+			ResultSet rs = stmt.executeQuery(sql);
+			rs.next();
+			return rs.getLong(1);
+		}
+	}
+
 	public static int countRsRows(ResultSet rs) throws SQLException {
 		int count = 0;
 		while(rs.next()) {
