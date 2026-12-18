@@ -46,7 +46,9 @@ public class MigrationDao {
 		log.debug("list.sql: "+sql);
 		ResultSet rs = conn.createStatement().executeQuery(sql);
 		while(rs.next()) {
-			Migration m = new Migration(rs.getString(1), rs.getString(2), rs.getLong(3));
+			long crcVal = rs.getLong(3);
+			Long crc32 = rs.wasNull() ? null : crcVal;
+			Migration m = new Migration(rs.getString(1), rs.getString(2), crc32);
 			ret.add(m);
 		}
 		return ret;

@@ -585,7 +585,7 @@ public class SqlMigrate extends BaseExecutor {
 		}
 		
 		// show pending (updated) migrations
-		Set<String> intersect = MigrationIO.diffSets(sdb, sio);
+		Set<String> intersect = MigrationIO.intersectSets(sdb, sio);
 		Set<String> unmatchedChecksumMigs = new TreeSet<>();
 		for(String s: intersect) {
 			List<Migration> mdbl = MigrationIO.getMigrationsFromScript(umd, s);
