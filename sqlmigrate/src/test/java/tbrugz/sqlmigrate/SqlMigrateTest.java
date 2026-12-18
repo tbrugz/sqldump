@@ -18,6 +18,7 @@ public class SqlMigrateTest {
 	final static String sqlShowTables = "select table_schema, table_name from INFORMATION_SCHEMA.TABLES";
 	final static String sqlCountTables = "select count(*) from INFORMATION_SCHEMA.TABLES where TABLE_SCHEMA = 'PUBLIC'";
 	final static String resourcesDir = "src/test/resources";
+	final static String[] statusArgs = {"status"};
 	final static String[] setupArgs = {"setup"};
 	final static String[] setupAndMigrateArgs = {"setup-and-migrate"};
 
@@ -35,14 +36,13 @@ public class SqlMigrateTest {
 	@Test
 	public void testStatus0() throws Exception {
 		String jdbcUrl = "jdbc:h2:mem:mig2;DB_CLOSE_DELAY=-1";
-		String[] args = {"status"};
 		String[] propArr = {
 			"sqlmigrate.dburl="+jdbcUrl,
 			};
 		Properties prop = TestUtil.createProperties(propArr);
 		
 		SqlMigrate sqlm = new SqlMigrate();
-		sqlm.doMain(args, prop, null);
+		sqlm.doMain(statusArgs, prop, null);
 		try(Connection conn = DriverManager.getConnection(jdbcUrl)) {
 			Assert.assertEquals(0, TestUtil.get1stValue(conn, sqlCountTables));
 		}
@@ -79,6 +79,9 @@ public class SqlMigrateTest {
 			finally {
 				Files.deleteIfExists(newMigrationPath);
 			}
+
+			sqlm.doMain(statusArgs, prop, null);
+			Assert.assertEquals(5, TestUtil.get1stValue(conn, sqlCountTables));
 		}
 	}
 
