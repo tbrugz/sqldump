@@ -47,6 +47,9 @@ public class MigrationDaoTest {
 			List<Migration> updated = daoWithSchema.listUnversionedMigrations(conn);
 			Assert.assertEquals(Long.valueOf(999L), updated.get(0).getCrc32());
 
+			Assert.assertEquals(1, daoWithSchema.updateChecksumByScript(r1, null, conn));
+			Assert.assertNull(daoWithSchema.listUnversionedMigrations(conn).get(0).getCrc32());
+
 			Assert.assertEquals(1, daoWithSchema.removeByScript(r1, conn));
 			Assert.assertEquals(1, daoNoSchema.listUnversionedMigrations(conn).size());
 

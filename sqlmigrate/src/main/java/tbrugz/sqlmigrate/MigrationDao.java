@@ -83,7 +83,12 @@ public class MigrationDao {
 		String sql = DmlUtils.createUpdate(schemaName, tableName, Arrays.asList(new String[]{"crc32"}), Arrays.asList(new String[]{"script"}));
 		log.debug("updateChecksumByScript.sql: "+sql);
 		try (PreparedStatement st = conn.prepareStatement(sql)) {
-			st.setLong(1, crc32);
+			if(crc32!=null) {
+				st.setLong(1, crc32);
+			}
+			else {
+				st.setObject(1, null);
+			}
 			st.setString(2, mig.getScript());
 			st.execute();
 			return st.getUpdateCount();

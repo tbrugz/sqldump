@@ -24,6 +24,7 @@ public class MigrationTest {
 		Migration m2 = new Migration(null, "a.sql", 100L);
 		Migration m3 = new Migration(null, "a.sql", 200L);
 
+		Assert.assertFalse(m1.matchesChecksum(null));
 		Assert.assertFalse(mNull1.matchesChecksum(mNull2));
 		Assert.assertFalse(mNull1.matchesChecksum(m1));
 		Assert.assertFalse(m1.matchesChecksum(mNull1));

@@ -32,7 +32,7 @@ public class Migration {
 	}
 	
 	public String getChecksumString() {
-		if(crc32==null) { return "#null#"; }
+		if(crc32==null) { return "#null#"; } //XXX return "#null#" ??
 		return String.valueOf(crc32);
 	}
 	
@@ -43,7 +43,7 @@ public class Migration {
 	}
 	
 	public boolean matchesChecksum(Migration other) {
-		if(crc32==null || other.crc32==null) { return false; }
+		if(other==null || crc32==null || other.crc32==null) { return false; }
 		return crc32.equals(other.crc32);
 	}
 	

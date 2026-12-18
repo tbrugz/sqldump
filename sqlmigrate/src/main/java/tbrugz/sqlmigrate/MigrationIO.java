@@ -34,6 +34,11 @@ public class MigrationIO {
 			throw new IllegalArgumentException(message);
 		}
 		File[] files = dir.listFiles();
+		if(files==null) {
+			String message = "could not list files in directory '"+dir+"'";
+			log.error(message);
+			throw new IOException(message);
+		}
 		for(File file: files) {
 			String f = file.getName();
 			if(file.isDirectory()) {
