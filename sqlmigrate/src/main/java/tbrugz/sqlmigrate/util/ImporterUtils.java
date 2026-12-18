@@ -9,6 +9,8 @@ import tbrugz.sqldump.util.ParametrizedProperties;
 
 public class ImporterUtils {
 
+	private ImporterUtils() {}
+
 	public static final String PROP_IMPORT = "import";
 
 	//static final String IMPORT_ID_CSV = "csv";

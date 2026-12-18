@@ -4,6 +4,8 @@ import java.util.List;
 
 public class DmlUtils {
 
+	private DmlUtils() {}
+
 	public static String createInsert(String schemaName, String tableName, List<String> columnNames) {
 		StringBuilder sb = new StringBuilder();
 		sb.append("insert into "+(schemaName!=null?schemaName+".":"")+tableName+" (");

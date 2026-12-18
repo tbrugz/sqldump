@@ -36,6 +36,8 @@ public class SchemaUtils {
 
 	static final Log log = LogFactory.getLog(SchemaUtils.class);
 
+	private SchemaUtils() {}
+
 	static final String FALSE = "false";
 	static final String TRUE = "true";
 

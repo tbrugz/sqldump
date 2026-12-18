@@ -9,6 +9,8 @@ import java.util.zip.CheckedInputStream;
 
 public class ChecksumUtils {
 
+	private ChecksumUtils() {}
+
 	public static long getChecksumCRC32(File file) throws IOException {
 		try (InputStream is = new FileInputStream(file)) {
 			return getChecksumCRC32(is);

@@ -18,6 +18,8 @@ public class MigrationIO {
 
 	static final Log log = LogFactory.getLog(MigrationIO.class);
 
+	private MigrationIO() {}
+
 	// sorts alphanumerically, not by dotted version...
 	/*public static String[] listFilesSorted(File dir) {
 		String[] files = dir.list();
