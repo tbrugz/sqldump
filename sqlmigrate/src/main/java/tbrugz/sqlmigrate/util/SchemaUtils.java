@@ -163,10 +163,10 @@ public class SchemaUtils {
 			//DBUtil.doCommit(conn);
 			ConnectionUtil.doCommitIfNotAutocommit(conn);
 			if(executeCount>0) {
-				log.info(executeCount+" diffs applyed");
+				log.info(executeCount+" diffs applied");
 			}
 			else {
-				log.debug("no diffs applyed");
+				log.debug("no diffs applied");
 			}
 		}
 		finally {
@@ -253,7 +253,7 @@ public class SchemaUtils {
 			if(diffs.size()>0) {
 				log.info("diff: will apply "+diffs.size()+" diffs");
 				applyDiffs(diffs, conn);
-				log.info("diff: applyed diffs");
+				log.info("diff: applied diffs");
 			}
 			else {
 				log.info("no diffs to apply [apply = "+apply+" ; diffcount = "+diffcount+" ; diffs.size() = "+diffs.size()+"]");

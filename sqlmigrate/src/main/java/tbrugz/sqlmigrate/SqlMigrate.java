@@ -154,7 +154,7 @@ public class SqlMigrate extends BaseExecutor {
 	}
 	
 	@Override
-	public void procProterties() {
+	public void procProperties() {
 		String actionStr = papp.getProperty(PROP_ACTION);
 		if(actionStr!=null) {
 			if(action==null) {
@@ -245,7 +245,7 @@ public class SqlMigrate extends BaseExecutor {
 		}
 		if(baseline || (baselineRepeatables != null)) {
 			if(diff.getDiffListSize()>0 && isDryRun()) {
-				log.warn("diffs found [diff.getDiffListSize() = "+diff.getDiffListSize()+"] & dry-run active (diffs not applyed): can't baseline");
+				log.warn("diffs found [diff.getDiffListSize() = "+diff.getDiffListSize()+"] & dry-run active (diffs not applied): can't baseline");
 			}
 			else {
 				if(baseline) {
@@ -465,7 +465,7 @@ public class SqlMigrate extends BaseExecutor {
 	public void doStatus() throws SQLException, FileNotFoundException, IOException {
 		log.info(">> status action");
 		
-		// check if table exists, show diff (type) to be applyed
+		// check if table exists, show diff (type) to be applied
 		SchemaDiff diff = SchemaUtils.diffModel(conn, migrationsSchemaName, migrationsTable);
 		if(diff.getDiffListSize()>0) {
 			log.info("migration table '"+(migrationsSchemaName!=null?migrationsSchemaName+".":"")+
@@ -619,7 +619,7 @@ public class SqlMigrate extends BaseExecutor {
 		log.info(">> migrate [dry-run="+isDryRun()+"]");
 		long initTime = System.currentTimeMillis();
 		if(baseline || baselineVersion!=null) {
-			String message = "baseline properties sould not be used in migrate action "+
+			String message = "baseline properties should not be used in migrate action "+
 					"[baseline="+baseline+";baselineVersion="+baselineVersion+"]. can't proceed";
 			log.error(message);
 			if(failonerror) {
@@ -629,7 +629,7 @@ public class SqlMigrate extends BaseExecutor {
 		}
 		boolean isAutoCommit = conn.getAutoCommit();
 		if(isAutoCommit) { // && !isDryRun() 
-			log.warn("autocommit is enabled. not recomended for migrate action");
+			log.warn("autocommit is enabled. not recommended for migrate action");
 		}
 		/*DotVersion upperVersion = null;
 		if(maxVersion!=null) {

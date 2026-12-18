@@ -87,7 +87,7 @@ public abstract class BaseExecutor implements tbrugz.sqldump.def.Executor {
 		ColTypeUtil.setProperties(papp);
 		
 		// subclasses properties
-		procProterties();
+		procProperties();
 		// default properties
 		// dryRun: -n , --dry-run, xxx.dry-run
 		dryRun = Utils.getPropBool(papp, getProductName() + ".dry-run", dryRun);
@@ -140,7 +140,7 @@ public abstract class BaseExecutor implements tbrugz.sqldump.def.Executor {
 		initCheck();
 	}
 	
-	protected abstract void procProterties();
+	protected abstract void procProperties();
 	
 	//protected abstract void init(Connection c);
 	protected abstract void doIt();
