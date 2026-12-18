@@ -173,10 +173,10 @@ public class SqlMigrate extends BaseExecutor {
 		migrationsSchemaName = papp.getProperty(PROP_MIGRATION_TABLE_SCHEMA);
 		versionedMigrationsDir = papp.getProperty(PROP_MIGRATIONS_DIR, DEFAULT_MIGRATIONS_DIR);
 		repeatableMigrationsDir = papp.getProperty(PROP_REPEATABLE_MIGRATIONS_DIR, DEFAULT_REPEATABLE_MIGRATIONS_DIR);
-		baseline = Utils.getPropBool(papp, PROP_BASELINE, baseline);
-		baselineRepeatables = papp.getProperty(PROP_BASELINE_REPEATABLES, baselineRepeatables);
-		baselineVersion = papp.getProperty(PROP_BASELINE_VERSION, baselineVersion);
-		charset = papp.getProperty(PROP_CHARSET, charset);
+		baseline = Utils.getPropBool(papp, PROP_BASELINE, false);
+		baselineRepeatables = papp.getProperty(PROP_BASELINE_REPEATABLES);
+		baselineVersion = papp.getProperty(PROP_BASELINE_VERSION);
+		charset = papp.getProperty(PROP_CHARSET, DataDumpUtils.CHARSET_UTF8);
 	}
 	
 	@Override
@@ -263,6 +263,14 @@ public class SqlMigrate extends BaseExecutor {
 	void end(boolean closeConnection) throws SQLException {
 		super.end(closeConnection);
 		action = null;
+		migrationsSchemaName = null;
+		migrationsTable = DEFAULT_MIGRATION_TABLE;
+		versionedMigrationsDir = null;
+		repeatableMigrationsDir = null;
+		charset = DataDumpUtils.CHARSET_UTF8;
+		baseline = false;
+		baselineVersion = null;
+		baselineRepeatables = null;
 	}
 	
 	void doSetupBaseline() throws SQLException, FileNotFoundException, IOException {

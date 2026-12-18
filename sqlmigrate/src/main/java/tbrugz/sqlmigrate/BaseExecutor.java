@@ -179,6 +179,10 @@ public abstract class BaseExecutor implements tbrugz.sqldump.def.Executor {
 				//getLogger().debug("exception in close(): "+e.getMessage(), e); 
 			}
 		}
+		conn = null;
+		papp.clear();
+		dryRun = false;
+		failonerror = true;
 		getLogger().info("...done");
 	}
 
