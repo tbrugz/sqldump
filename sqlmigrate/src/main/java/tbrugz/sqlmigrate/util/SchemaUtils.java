@@ -151,13 +151,14 @@ public class SchemaUtils {
 					if(s==null || s.equals("")) { continue; }
 					sql = s;
 					
-					Statement st = conn.createStatement();
-					log.info("will execute: "+sql);
-					//boolean retIsRs = 
-					st.execute(sql);
-					int count = st.getUpdateCount();
-					log.debug("diff executed: "+sql+" [updateCount = "+count+"]");
-					executeCount++;
+					try (Statement st = conn.createStatement()) {
+						log.info("will execute: "+sql);
+						//boolean retIsRs = 
+						st.execute(sql);
+						int count = st.getUpdateCount();
+						log.debug("diff executed: "+sql+" [updateCount = "+count+"]");
+						executeCount++;
+					}
 				}
 			}
 			//DBUtil.doCommit(conn);

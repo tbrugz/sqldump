@@ -919,24 +919,25 @@ public class SqlMigrate extends BaseExecutor {
 	 */
 	void executeFileContents(String dir, String script) throws IOException, SQLException {
 		File file = new File(dir, script);
-		Statement st = conn.createStatement();
 		Tokenizer scanner = TokenizerStrategy.getDefaultTokenizer(file, charset);
 		int stmtCount = 0;
 		long updateCount = 0;
-		for(String sql: scanner) {
-			if(!TokenizerUtil.containsSqlStatmement(sql)) { continue; }
-			/*if(replacePropsOnFileContents) {
-				//replacing ${...} parameters
-				sql = ParametrizedProperties.replaceProps(sql, papp);
-			}*/
-			try {
-				updateCount += st.executeUpdate(sql);
+		try (Statement st = conn.createStatement()) {
+			for(String sql: scanner) {
+				if(!TokenizerUtil.containsSqlStatmement(sql)) { continue; }
+				/*if(replacePropsOnFileContents) {
+					//replacing ${...} parameters
+					sql = ParametrizedProperties.replaceProps(sql, papp);
+				}*/
+				try {
+					updateCount += st.executeUpdate(sql);
+				}
+				catch(SQLException e) {
+					log.warn("error executing script: "+e+"\nsql = "+sql);
+					throw e;
+				}
+				stmtCount++;
 			}
-			catch(SQLException e) {
-				log.warn("error executing script: "+e+"\nsql = "+sql);
-				throw e;
-			}
-			stmtCount++;
 		}
 		log.info("script '"+script+"' executed [#statements="+stmtCount+"; #updates="+updateCount+"]");
 	}

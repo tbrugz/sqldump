@@ -4,6 +4,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -44,12 +45,14 @@ public class MigrationDao {
 				"where version " + (versioned?"is not null ":"is null ") +
 				"order by " + (versioned?"version":"script");
 		log.debug("list.sql: "+sql);
-		ResultSet rs = conn.createStatement().executeQuery(sql);
-		while(rs.next()) {
-			long crcVal = rs.getLong(3);
-			Long crc32 = rs.wasNull() ? null : crcVal;
-			Migration m = new Migration(rs.getString(1), rs.getString(2), crc32);
-			ret.add(m);
+		try (Statement st = conn.createStatement();
+				ResultSet rs = st.executeQuery(sql)) {
+			while(rs.next()) {
+				long crcVal = rs.getLong(3);
+				Long crc32 = rs.wasNull() ? null : crcVal;
+				Migration m = new Migration(rs.getString(1), rs.getString(2), crc32);
+				ret.add(m);
+			}
 		}
 		return ret;
 	}
@@ -57,32 +60,34 @@ public class MigrationDao {
 	public int save(Migration mig, Connection conn) throws SQLException {
 		String sql = DmlUtils.createInsert(schemaName, tableName, Arrays.asList(MIG_COLUMNS));
 		log.debug("save.sql: "+sql);
-		PreparedStatement st = conn.prepareStatement(sql);
-		if(mig.getVersion()!=null) {
-			st.setString(1, mig.getVersion().asVersionString());
+		try (PreparedStatement st = conn.prepareStatement(sql)) {
+			if(mig.getVersion()!=null) {
+				st.setString(1, mig.getVersion().asVersionString());
+			}
+			else {
+				st.setObject(1, null);
+			}
+			st.setString(2, mig.getScript());
+			if(mig.getCrc32()!=null) {
+				st.setLong(3, mig.getCrc32());
+			}
+			else {
+				st.setObject(3, null);
+			}
+			st.execute();
+			return st.getUpdateCount();
 		}
-		else {
-			st.setObject(1, null);
-		}
-		st.setString(2, mig.getScript());
-		if(mig.getCrc32()!=null) {
-			st.setLong(3, mig.getCrc32());
-		}
-		else {
-			st.setObject(3, null);
-		}
-		st.execute();
-		return st.getUpdateCount();
 	}
 
 	public int updateChecksumByScript(Migration mig, Long crc32, Connection conn) throws SQLException {
 		String sql = DmlUtils.createUpdate(schemaName, tableName, Arrays.asList(new String[]{"crc32"}), Arrays.asList(new String[]{"script"}));
 		log.debug("updateChecksumByScript.sql: "+sql);
-		PreparedStatement st = conn.prepareStatement(sql);
-		st.setLong(1, crc32);
-		st.setString(2, mig.getScript());
-		st.execute();
-		return st.getUpdateCount();
+		try (PreparedStatement st = conn.prepareStatement(sql)) {
+			st.setLong(1, crc32);
+			st.setString(2, mig.getScript());
+			st.execute();
+			return st.getUpdateCount();
+		}
 	}
 	
 	static final String[] MIG_VERSION = { "version" };
@@ -91,27 +96,30 @@ public class MigrationDao {
 	public int removeByVersion(Migration mig, Connection conn) throws SQLException {
 		String sql = DmlUtils.createDelete(schemaName, tableName, Arrays.asList(MIG_VERSION));
 		log.debug("removeByVersion.sql: "+sql);
-		PreparedStatement st = conn.prepareStatement(sql);
-		st.setString(1, mig.getVersion().asVersionString());
-		st.execute();
-		return st.getUpdateCount();
+		try (PreparedStatement st = conn.prepareStatement(sql)) {
+			st.setString(1, mig.getVersion().asVersionString());
+			st.execute();
+			return st.getUpdateCount();
+		}
 	}
 
 	public int removeByScript(Migration mig, Connection conn) throws SQLException {
 		String sql = DmlUtils.createDelete(schemaName, tableName, Arrays.asList(MIG_SCRIPT));
 		log.debug("removeByScript.sql: "+sql);
-		PreparedStatement st = conn.prepareStatement(sql);
-		st.setString(1, mig.getScript());
-		st.execute();
-		return st.getUpdateCount();
+		try (PreparedStatement st = conn.prepareStatement(sql)) {
+			st.setString(1, mig.getScript());
+			st.execute();
+			return st.getUpdateCount();
+		}
 	}
 	
 	public int removeAllUnversioned(Connection conn) throws SQLException {
 		String sql = DmlUtils.createDelete(schemaName, tableName, "version is null");
 		log.debug("removeAllUnversioned.sql: "+sql);
-		PreparedStatement st = conn.prepareStatement(sql);
-		st.execute();
-		return st.getUpdateCount();
+		try (PreparedStatement st = conn.prepareStatement(sql)) {
+			st.execute();
+			return st.getUpdateCount();
+		}
 	}
 	
 }
