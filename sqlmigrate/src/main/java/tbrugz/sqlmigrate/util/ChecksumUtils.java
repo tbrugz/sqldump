@@ -1,11 +1,19 @@
 package tbrugz.sqlmigrate.util;
 
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.zip.CRC32;
 import java.util.zip.CheckedInputStream;
 
 public class ChecksumUtils {
+
+	public static long getChecksumCRC32(File file) throws IOException {
+		try (InputStream is = new FileInputStream(file)) {
+			return getChecksumCRC32(is);
+		}
+	}
 
 	public static long getChecksumCRC32(InputStream stream) throws IOException {
 		return getChecksumCRC32(stream, 8192);

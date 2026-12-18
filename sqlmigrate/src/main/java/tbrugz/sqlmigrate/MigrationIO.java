@@ -1,7 +1,6 @@
 package tbrugz.sqlmigrate;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -50,7 +49,7 @@ public class MigrationIO {
 				//log.info("file: "+f);
 				Long checksum = null;
 				if(getChecksum) {
-					checksum = ChecksumUtils.getChecksumCRC32(new FileInputStream( file ));
+					checksum = ChecksumUtils.getChecksumCRC32(file);
 				}
 				if(splitVersion) {
 					int idx = f.indexOf('_');
