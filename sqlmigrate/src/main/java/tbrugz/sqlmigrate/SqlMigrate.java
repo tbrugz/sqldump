@@ -259,6 +259,12 @@ public class SqlMigrate extends BaseExecutor {
 		ConnectionUtil.doRollbackIfNotAutocommit(conn);
 	}
 	
+	@Override
+	void end(boolean closeConnection) throws SQLException {
+		super.end(closeConnection);
+		action = null;
+	}
+	
 	void doSetupBaseline() throws SQLException, FileNotFoundException, IOException {
 		log.info(">> setup::baseline [dry-run="+isDryRun()+"]");
 		long initTime = System.currentTimeMillis();
@@ -291,6 +297,7 @@ public class SqlMigrate extends BaseExecutor {
 		
 		Set<DotVersion> vdb = MigrationIO.getVersionSet(mds);
 		long countSaves = 0, countRemoves = 0, countUnchanged = 0, countIgnored = 0;
+		// add or remove migrations to migrations table based on filesystem migrations & informed baseline
 		for(Migration m: mios) {
 			DotVersion fsmv = m.getVersion();
 			if(upperVersion!=null && upperVersion.compareTo(fsmv) < 0) {
@@ -301,7 +308,7 @@ public class SqlMigrate extends BaseExecutor {
 						//log.info("-- removed? "+removed);
 					}
 					else {
-						log.info("version '"+fsmv+"' greater than baseline-version '"+upperVersion+"' and in database. would be removed");
+						log.info("version '"+fsmv+"' greater than baseline-version '"+upperVersion+"' and in database. would be removed [dry-run is true]");
 					}
 					countRemoves += 1;
 				}
@@ -342,7 +349,7 @@ public class SqlMigrate extends BaseExecutor {
 						md.removeByVersion(m, conn);
 					}
 					else {
-						log.debug("would remove migration "+m);
+						log.debug("would remove migration "+m+" [dry-run is true]");
 					}
 					countRemoveNotOnFs++;
 				}
