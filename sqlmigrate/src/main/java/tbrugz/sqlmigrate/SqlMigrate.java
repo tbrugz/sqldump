@@ -225,6 +225,13 @@ public class SqlMigrate extends BaseExecutor {
 			log.warn("error in rollback(): "+e, e);
 		}
 	}*/
+
+	String dryRunRemark() {
+		if(isDryRun()) {
+			return " [dry-run active]";
+		}
+		return "";
+	}
 	
 	/*
 	 * setup: create (if needed) the migration table
@@ -233,7 +240,7 @@ public class SqlMigrate extends BaseExecutor {
 	 * dry-run: show if table would be created ; [populate/baseline] show scripts that would be populated 
 	 */
 	public void doSetup() throws IOException, SQLException {
-		log.info(">> setup action [dry-run="+isDryRun()+"]");
+		log.info(">> setup action"+dryRunRemark());
 		SchemaDiff diff = SchemaUtils.diffModel(conn, migrationsSchemaName, migrationsTable);
 		if(diff.getDiffListSize()>0) {
 			log.info("diffs found [#"+diff.getDiffListSize()+"]");
@@ -274,7 +281,7 @@ public class SqlMigrate extends BaseExecutor {
 	}
 	
 	void doSetupBaseline() throws SQLException, FileNotFoundException, IOException {
-		log.info(">> setup::baseline [dry-run="+isDryRun()+"]");
+		log.info(">> setup::baseline"+dryRunRemark());
 		long initTime = System.currentTimeMillis();
 		boolean removeMigsNotOnFs = true;
 		DotVersion upperVersion = null;
@@ -379,7 +386,7 @@ public class SqlMigrate extends BaseExecutor {
 	}
 
 	void doSetupBaselineRepeatables() throws SQLException, FileNotFoundException, IOException {
-		log.info(">> setup::baseline-repeatables [dry-run="+isDryRun()+"]");
+		log.info(">> setup::baseline-repeatables"+dryRunRemark());
 		boolean removeNotFoundOnFs = false;
 		long initTime = System.currentTimeMillis();
 		long countSaves = 0, countRemoves = 0;
@@ -638,7 +645,7 @@ public class SqlMigrate extends BaseExecutor {
 	 * options: run-versioned-migrations ; run-repeatable-migrations
 	 */
 	public void doMigrate() throws SQLException, FileNotFoundException, IOException {
-		log.info(">> migrate [dry-run="+isDryRun()+"]");
+		log.info(">> migrate"+dryRunRemark());
 		long initTime = System.currentTimeMillis();
 		if(baseline || baselineVersion!=null) {
 			String message = "baseline properties should not be used in migrate action "+
@@ -777,7 +784,7 @@ public class SqlMigrate extends BaseExecutor {
 	}
 
 	void doMigrateRepeatableMigrations(MigrationDao md) throws SQLException, FileNotFoundException, IOException {
-		log.info(">> migrate::repeatables [dry-run="+isDryRun()+"]");
+		log.info(">> migrate::repeatables"+dryRunRemark());
 		long initTime = System.currentTimeMillis();
 		List<Migration> umd = md.listUnversionedMigrations(conn);
 		MigrationIO.sortMigrationsByScript(umd);
