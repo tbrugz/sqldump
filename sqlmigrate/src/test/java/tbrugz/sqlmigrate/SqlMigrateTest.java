@@ -489,6 +489,26 @@ public class SqlMigrateTest {
 			}), null);
 			Assert.assertEquals(0, TestUtil.get1stValue(conn, "select count(*) from SQLMIGRATE_HISTORY"));
 
+			// migrate with baseline-repeatables: throws with failonerror=true, returns with failonerror=false
+			try {
+				new SqlMigrate().doMain(migrateArgs, TestUtil.createProperties(new String[] {
+					"sqlmigrate.dburl=" + jdbcUrl,
+					"sqlmigrate.migrations-dir=" + errDir.getAbsolutePath(),
+					"sqlmigrate.baseline-repeatables=all"
+				}), null);
+				Assert.fail("Expected IllegalArgumentException when baseline-repeatables set in migrate");
+			}
+			catch(IllegalArgumentException expected) {
+				// expected
+			}
+			new SqlMigrate().doMain(migrateArgs, TestUtil.createProperties(new String[] {
+				"sqlmigrate.dburl=" + jdbcUrl,
+				"sqlmigrate.migrations-dir=" + errDir.getAbsolutePath(),
+				"sqlmigrate.baseline-repeatables=all",
+				"sqlmigrate.failonerror=false"
+			}), null);
+			Assert.assertEquals(0, TestUtil.get1stValue(conn, "select count(*) from SQLMIGRATE_HISTORY"));
+
 			// dry-run migrate does not execute scripts or save history
 			new SqlMigrate().doMain(migrateArgs, TestUtil.createProperties(new String[] {
 				"sqlmigrate.dburl=" + jdbcUrl,

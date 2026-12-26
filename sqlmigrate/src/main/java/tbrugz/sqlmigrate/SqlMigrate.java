@@ -647,9 +647,9 @@ public class SqlMigrate extends BaseExecutor {
 	public void doMigrate() throws SQLException, FileNotFoundException, IOException {
 		log.info(">> migrate"+dryRunRemark());
 		long initTime = System.currentTimeMillis();
-		if(baseline || baselineVersion!=null) {
+		if(baseline || baselineVersion!=null || baselineRepeatables!=null) {
 			String message = "baseline properties should not be used in migrate action "+
-					"[baseline="+baseline+";baselineVersion="+baselineVersion+"]. can't proceed";
+					"[baseline="+baseline+";baselineVersion="+baselineVersion+";baselineRepeatables="+baselineRepeatables+"]. can't proceed";
 			log.error(message);
 			if(failonerror) {
 				throw new IllegalArgumentException(message);
