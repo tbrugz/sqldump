@@ -41,6 +41,8 @@ public class SqlMigrate extends BaseExecutor {
 	public static final String PROP_BASELINE = PRODUCT_NAME + "." + "baseline";
 	public static final String PROP_BASELINE_REPEATABLES = PRODUCT_NAME + "." + "baseline-repeatables";
 	public static final String PROP_BASELINE_VERSION = PRODUCT_NAME + "." + "baseline-version";
+	public static final String PROP_TARGET_VERSION = PRODUCT_NAME + "." + "target-version";
+	public static final String PROP_MAX_MIGRATIONS = PRODUCT_NAME + "." + "max-migrations";
 	public static final String PROP_CHARSET = PRODUCT_NAME + "." + "scripts-charset";
 
 	static final String DEFAULT_MIGRATION_TABLE = "SQLMIGRATE_HISTORY"; //"sqlmigrate_history"; //"sqlm_changelog";
@@ -102,6 +104,10 @@ public class SqlMigrate extends BaseExecutor {
 	boolean baseline = false;
 	String baselineVersion = null;
 	String baselineRepeatables = null;
+
+	// migrate properties
+	String targetVersion = null;
+	Integer maxMigrations = null;
 
 	@Override
 	public Log getLogger() {
@@ -176,6 +182,11 @@ public class SqlMigrate extends BaseExecutor {
 		baseline = Utils.getPropBool(papp, PROP_BASELINE, false);
 		baselineRepeatables = papp.getProperty(PROP_BASELINE_REPEATABLES);
 		baselineVersion = papp.getProperty(PROP_BASELINE_VERSION);
+		targetVersion = papp.getProperty(PROP_TARGET_VERSION);
+		maxMigrations = Utils.getPropInt(papp, PROP_MAX_MIGRATIONS);
+		if(maxMigrations!=null && maxMigrations < 0) {
+			throw new IllegalArgumentException("Invalid '"+PROP_MAX_MIGRATIONS+"' value (must be >= 0): "+maxMigrations);
+		}
 		charset = papp.getProperty(PROP_CHARSET, DataDumpUtils.CHARSET_UTF8);
 	}
 	
@@ -278,6 +289,8 @@ public class SqlMigrate extends BaseExecutor {
 		baseline = false;
 		baselineVersion = null;
 		baselineRepeatables = null;
+		targetVersion = null;
+		maxMigrations = null;
 	}
 	
 	void doSetupBaseline() throws SQLException, FileNotFoundException, IOException {
@@ -654,11 +667,14 @@ public class SqlMigrate extends BaseExecutor {
 		if(isAutoCommit) { // && !isDryRun() 
 			log.warn("autocommit is enabled. not recommended for migrate action");
 		}
-		/*DotVersion upperVersion = null;
-		if(maxVersion!=null) {
-			upperVersion = DotVersion.getDotVersion(maxVersion);
-			log.info("max-version = "+upperVersion);
-		}*/
+		DotVersion upperVersion = null;
+		if(targetVersion!=null) {
+			upperVersion = DotVersion.getDotVersion(targetVersion);
+			log.info("target-version = "+upperVersion);
+		}
+		if(maxMigrations!=null) {
+			log.info("max-migrations = "+maxMigrations);
+		}
 		
 		MigrationDao md = new MigrationDao(migrationsSchemaName, migrationsTable);
 		List<Migration> mds = md.listVersionedMigrations(conn);
@@ -702,7 +718,7 @@ public class SqlMigrate extends BaseExecutor {
 		}
 		*/
 
-		long countExecuted = 0, countNotRun = 0;
+		long countExecuted = 0, countNotRun = 0, countSkipped = 0;
 		try {
 			//List<Migration> pendingMigs = new ArrayList<>();
 			for(Migration m: mios) {
@@ -711,6 +727,14 @@ public class SqlMigrate extends BaseExecutor {
 					// db already has this migration, do nothing
 					log.debug("migration "+m+" already executed. doing nothing");
 					countNotRun += 1;
+				}
+				else if(upperVersion!=null && upperVersion.compareTo(fsmv) < 0) {
+					log.info("migration "+m+" skipped: version '"+fsmv+"' greater than target-version '"+upperVersion+"'");
+					countSkipped += 1;
+				}
+				else if(maxMigrations!=null && countExecuted >= maxMigrations) {
+					log.info("migration "+m+" skipped: max-migrations limit reached ["+maxMigrations+"]");
+					countSkipped += 1;
 				}
 				else {
 					//pendingMigs.add(m);
@@ -766,6 +790,7 @@ public class SqlMigrate extends BaseExecutor {
 		finally {
 			log.info("migrate: migrations... #executed = "+countExecuted +
 					" ; #not-run (already executed) = "+countNotRun +
+					(countSkipped > 0 ? " ; #skipped = "+countSkipped : "") +
 					" [elapsed = "+(System.currentTimeMillis()-initTime)+"ms]");
 		}
 		
