@@ -647,13 +647,7 @@ public class SqlMigrate extends BaseExecutor {
 	public void doMigrate() throws SQLException, FileNotFoundException, IOException {
 		log.info(">> migrate"+dryRunRemark());
 		long initTime = System.currentTimeMillis();
-		if(baseline || baselineVersion!=null || baselineRepeatables!=null) {
-			String message = "baseline properties should not be used in migrate action "+
-					"[baseline="+baseline+";baselineVersion="+baselineVersion+";baselineRepeatables="+baselineRepeatables+"]. can't proceed";
-			log.error(message);
-			if(failonerror) {
-				throw new IllegalArgumentException(message);
-			}
+		if(abortIfBaselineProperties("migrate")) {
 			return;
 		}
 		boolean isAutoCommit = conn.getAutoCommit();
@@ -878,7 +872,27 @@ public class SqlMigrate extends BaseExecutor {
 		}
 	}
 
+	boolean hasBaselineProperties() {
+		return baseline || baselineVersion!=null || baselineRepeatables!=null;
+	}
+
+	boolean abortIfBaselineProperties(String actionName) {
+		if(hasBaselineProperties()) {
+			String message = "baseline properties should not be used in "+actionName+" action "+
+					"[baseline="+baseline+";baselineVersion="+baselineVersion+";baselineRepeatables="+baselineRepeatables+"]. can't proceed";
+			log.error(message);
+			if(failonerror) {
+				throw new IllegalArgumentException(message);
+			}
+			return true;
+		}
+		return false;
+	}
+
 	public void doSetupAndMigrate() throws SQLException, FileNotFoundException, IOException {
+		if(abortIfBaselineProperties("setup-and-migrate")) {
+			return;
+		}
 		doSetup();
 		doMigrate();
 	}
