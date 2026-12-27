@@ -97,6 +97,34 @@ public class MigrationDao {
 	
 	static final String[] MIG_VERSION = { "version" };
 	static final String[] MIG_SCRIPT = { "script" };
+	static final String[] MIG_CRC32 = { "crc32" };
+
+	public int updateChecksumByVersion(Migration mig, Long crc32, Connection conn) throws SQLException {
+		String sql = DmlUtils.createUpdate(schemaName, tableName, Arrays.asList(MIG_CRC32), Arrays.asList(MIG_VERSION));
+		log.debug("updateChecksumByVersion.sql: "+sql);
+		try (PreparedStatement st = conn.prepareStatement(sql)) {
+			if(crc32!=null) {
+				st.setLong(1, crc32);
+			}
+			else {
+				st.setObject(1, null);
+			}
+			st.setString(2, mig.getVersion().asVersionString());
+			st.execute();
+			return st.getUpdateCount();
+		}
+	}
+
+	public int updateScriptByVersion(Migration mig, Connection conn) throws SQLException {
+		String sql = DmlUtils.createUpdate(schemaName, tableName, Arrays.asList(MIG_SCRIPT), Arrays.asList(MIG_VERSION));
+		log.debug("updateScriptByVersion.sql: "+sql);
+		try (PreparedStatement st = conn.prepareStatement(sql)) {
+			st.setString(1, mig.getScript());
+			st.setString(2, mig.getVersion().asVersionString());
+			st.execute();
+			return st.getUpdateCount();
+		}
+	}
 	
 	public int removeByVersion(Migration mig, Connection conn) throws SQLException {
 		String sql = DmlUtils.createDelete(schemaName, tableName, Arrays.asList(MIG_VERSION));

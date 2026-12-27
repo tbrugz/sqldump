@@ -46,6 +46,10 @@ public class SqlMigrate extends BaseExecutor {
 	public static final String PROP_MAX_MIGRATIONS = PRODUCT_NAME + "." + "max-migrations";
 	public static final String PROP_VALIDATE_ON_MIGRATE = PRODUCT_NAME + "." + "validate-on-migrate";
 	public static final String PROP_ALLOW_OUT_OF_ORDER = PRODUCT_NAME + "." + "allow-out-of-order";
+	public static final String PROP_REPAIR_CHECKSUMS = PRODUCT_NAME + "." + "repair-checksums";
+	public static final String PROP_REPAIR_SCRIPT_NAMES = PRODUCT_NAME + "." + "repair-script-names";
+	public static final String PROP_REPAIR_REMOVE_MISSING = PRODUCT_NAME + "." + "repair-remove-missing";
+	public static final String PROP_REPAIR_VERSIONS = PRODUCT_NAME + "." + "repair-versions";
 	public static final String PROP_CHARSET = PRODUCT_NAME + "." + "scripts-charset";
 
 	static final String DEFAULT_MIGRATION_TABLE = "SQLMIGRATE_HISTORY"; //"sqlmigrate_history"; //"sqlm_changelog";
@@ -61,6 +65,7 @@ public class SqlMigrate extends BaseExecutor {
 		STATUS,
 		MIGRATE,
 		VALIDATE,
+		REPAIR,
 		;
 
 		//static final String SETUP_PLUS_MIGRATE = "setup+migrate";
@@ -97,6 +102,9 @@ public class SqlMigrate extends BaseExecutor {
 	static final boolean getChecksumForVersionedScripts = true;
 	static final boolean DEFAULT_VALIDATE_ON_MIGRATE = true;
 	static final boolean DEFAULT_ALLOW_OUT_OF_ORDER = false;
+	static final boolean DEFAULT_REPAIR_CHECKSUMS = true;
+	static final boolean DEFAULT_REPAIR_SCRIPT_NAMES = true;
+	static final boolean DEFAULT_REPAIR_REMOVE_MISSING = false;
 	
 	// common properties
 	MigrateAction action = null;
@@ -116,6 +124,12 @@ public class SqlMigrate extends BaseExecutor {
 	Integer maxMigrations = null;
 	boolean validateOnMigrate = DEFAULT_VALIDATE_ON_MIGRATE;
 	boolean allowOutOfOrder = DEFAULT_ALLOW_OUT_OF_ORDER;
+
+	// repair properties
+	boolean repairChecksums = DEFAULT_REPAIR_CHECKSUMS;
+	boolean repairScriptNames = DEFAULT_REPAIR_SCRIPT_NAMES;
+	boolean repairRemoveMissing = DEFAULT_REPAIR_REMOVE_MISSING;
+	List<String> repairVersions = null;
 
 	@Override
 	public Log getLogger() {
@@ -197,6 +211,10 @@ public class SqlMigrate extends BaseExecutor {
 		}
 		validateOnMigrate = Utils.getPropBool(papp, PROP_VALIDATE_ON_MIGRATE, DEFAULT_VALIDATE_ON_MIGRATE);
 		allowOutOfOrder = Utils.getPropBool(papp, PROP_ALLOW_OUT_OF_ORDER, DEFAULT_ALLOW_OUT_OF_ORDER);
+		repairChecksums = Utils.getPropBool(papp, PROP_REPAIR_CHECKSUMS, DEFAULT_REPAIR_CHECKSUMS);
+		repairScriptNames = Utils.getPropBool(papp, PROP_REPAIR_SCRIPT_NAMES, DEFAULT_REPAIR_SCRIPT_NAMES);
+		repairRemoveMissing = Utils.getPropBool(papp, PROP_REPAIR_REMOVE_MISSING, DEFAULT_REPAIR_REMOVE_MISSING);
+		repairVersions = Utils.getStringListFromProp(papp, PROP_REPAIR_VERSIONS, ",");
 		charset = papp.getProperty(PROP_CHARSET, DataDumpUtils.CHARSET_UTF8);
 	}
 	
@@ -230,6 +248,9 @@ public class SqlMigrate extends BaseExecutor {
 				break;
 			case VALIDATE:
 				doValidate();
+				break;
+			case REPAIR:
+				doRepair();
 				break;
 			default:
 				break;
@@ -306,6 +327,10 @@ public class SqlMigrate extends BaseExecutor {
 		maxMigrations = null;
 		validateOnMigrate = DEFAULT_VALIDATE_ON_MIGRATE;
 		allowOutOfOrder = DEFAULT_ALLOW_OUT_OF_ORDER;
+		repairChecksums = DEFAULT_REPAIR_CHECKSUMS;
+		repairScriptNames = DEFAULT_REPAIR_SCRIPT_NAMES;
+		repairRemoveMissing = DEFAULT_REPAIR_REMOVE_MISSING;
+		repairVersions = null;
 	}
 	
 	void doSetupBaseline() throws SQLException, FileNotFoundException, IOException {
@@ -660,6 +685,164 @@ public class SqlMigrate extends BaseExecutor {
 
 		ConnectionUtil.doRollbackIfNotAutocommit(conn);
 		handleValidationErrors(errors);
+	}
+
+	/*
+	 * repair: reconcile migration history metadata (checksums, renamed scripts, and optionally missing-from-FS entries)
+	 * does not execute migration scripts
+	 */
+	public void doRepair() throws SQLException, FileNotFoundException, IOException {
+		log.info(">> repair"+dryRunRemark());
+		long initTime = System.currentTimeMillis();
+		if(abortIfBaselineProperties("repair")) {
+			return;
+		}
+
+		// parse repair-versions filter if provided
+		Set<DotVersion> allowedVersions = null;
+		if(repairVersions!=null) {
+			allowedVersions = new TreeSet<>();
+			for(String vStr: repairVersions) {
+				allowedVersions.add(DotVersion.getDotVersion(vStr));
+			}
+			log.info("repair-versions = "+allowedVersions);
+		}
+
+		// check migration table schema
+		SchemaDiff diff = SchemaUtils.diffModel(conn, migrationsSchemaName, migrationsTable);
+		if(diff.getDiffListSize()>0) {
+			String message = "migration table '"+(migrationsSchemaName!=null?migrationsSchemaName+".":"")+
+					migrationsTable+"' needs changes [diff: "+diff+"]. can't proceed";
+			log.error(message);
+			if(failonerror) {
+				throw new IllegalStateException(message);
+			}
+			return;
+		}
+
+		MigrationDao md = new MigrationDao(migrationsSchemaName, migrationsTable);
+		List<Migration> mds = md.listVersionedMigrations(conn);
+		MigrationIO.sortMigrationsByVersion(mds);
+
+		log.info("grabbing fs migrations from: "+versionedMigrationsDir);
+		List<Migration> mios = MigrationIO.listMigrations(new File(versionedMigrationsDir), true, getChecksumForVersionedScripts);
+		MigrationIO.sortMigrationsByVersion(mios);
+
+		boolean hasDbDuplicates = MigrationIO.hasDuplicatedVersions(mds);
+		boolean hasFsDuplicates = MigrationIO.hasDuplicatedVersions(mios);
+		if(hasDbDuplicates || hasFsDuplicates) {
+			String message = "duplicated migration versions found "+
+					"[hasDbDuplicates="+hasDbDuplicates+";hasFsDuplicates="+hasFsDuplicates+"]. can't proceed";
+			log.error(message);
+			if(failonerror) {
+				throw new IllegalStateException(message);
+			}
+			return;
+		}
+
+		long countChecksumUpdated = 0, countRenamed = 0, countRemovedVersioned = 0, countRemovedRepeatables = 0;
+
+		Set<DotVersion> vdb = MigrationIO.getVersionSet(mds);
+		Set<DotVersion> vio = MigrationIO.getVersionSet(mios);
+		Set<DotVersion> intersect = MigrationIO.intersectSets(vio, vdb);
+
+		// 1. repair renamed scripts & checksums for applied versioned migrations
+		for(DotVersion v: intersect) {
+			if(allowedVersions!=null && !allowedVersions.contains(v)) {
+				continue;
+			}
+			Migration mdb = MigrationIO.getMigrationsFromVersion(mds, v).get(0);
+			Migration mfs = MigrationIO.getMigrationsFromVersion(mios, v).get(0);
+
+			if(repairScriptNames && !mdb.getScript().equals(mfs.getScript())) {
+				if(!isDryRun()) {
+					log.info("updating script name for version '"+v+"': '"+mdb.getScript()+"' -> '"+mfs.getScript()+"'");
+					md.updateScriptByVersion(mfs, conn);
+				}
+				else {
+					log.info("would update script name for version '"+v+"': '"+mdb.getScript()+"' -> '"+mfs.getScript()+"' [dry-run is true]");
+				}
+				countRenamed++;
+			}
+
+			if(repairChecksums && (mdb.getCrc32()==null || !mdb.matchesChecksum(mfs))) {
+				if(!isDryRun()) {
+					log.info("updating checksum for version '"+v+"' [script="+mfs.getScript()+"]: "+mdb.getChecksumString()+" -> "+mfs.getChecksumString());
+					md.updateChecksumByVersion(mfs, mfs.getCrc32(), conn);
+				}
+				else {
+					log.info("would update checksum for version '"+v+"' [script="+mfs.getScript()+"]: "+mdb.getChecksumString()+" -> "+mfs.getChecksumString()+" [dry-run is true]");
+				}
+				countChecksumUpdated++;
+			}
+		}
+
+		// 2. optionally remove applied versioned migrations missing from FS
+		Set<DotVersion> missingOnFs = MigrationIO.diffSets(vdb, vio);
+		if(missingOnFs.size()>0) {
+			if(repairRemoveMissing) {
+				for(DotVersion v: missingOnFs) {
+					if(allowedVersions!=null && !allowedVersions.contains(v)) {
+						continue;
+					}
+					Migration mdb = MigrationIO.getMigrationsFromVersion(mds, v).get(0);
+					if(!isDryRun()) {
+						log.info("removing missing versioned migration "+mdb);
+						md.removeByVersion(mdb, conn);
+					}
+					else {
+						log.info("would remove missing versioned migration "+mdb+" [dry-run is true]");
+					}
+					countRemovedVersioned++;
+				}
+			}
+			else {
+				log.warn(missingOnFs.size()+" executed migrations with no filesystem correspondence "+missingOnFs+
+						" (set '"+PROP_REPAIR_REMOVE_MISSING+"=true' to remove)");
+			}
+		}
+
+		// 3. optionally remove applied repeatable migrations missing from FS (skipped if scoped via repair-versions)
+		if(repeatableMigrationsDir!=null && allowedVersions==null) {
+			List<Migration> umd = md.listUnversionedMigrations(conn);
+			log.info("grabbing fs repeatable migrations from: "+repeatableMigrationsDir);
+			List<Migration> umfs = MigrationIO.listMigrations(new File(repeatableMigrationsDir), false, true);
+			Set<String> sdb = MigrationIO.getScriptSet(umd);
+			Set<String> sio = MigrationIO.getScriptSet(umfs);
+			Set<String> missingRep = MigrationIO.diffSets(sdb, sio);
+			if(missingRep.size()>0) {
+				if(repairRemoveMissing) {
+					for(String script: missingRep) {
+						Migration mdb = MigrationIO.getMigrationsFromScript(umd, script).get(0);
+						if(!isDryRun()) {
+							log.info("removing missing repeatable migration "+mdb);
+							md.removeByScript(mdb, conn);
+						}
+						else {
+							log.info("would remove missing repeatable migration "+mdb+" [dry-run is true]");
+						}
+						countRemovedRepeatables++;
+					}
+				}
+				else {
+					log.warn(missingRep.size()+" executed repeatable migrations with no filesystem correspondence "+missingRep+
+							" (set '"+PROP_REPAIR_REMOVE_MISSING+"=true' to remove)");
+				}
+			}
+		}
+
+		long totalChanges = countChecksumUpdated + countRenamed + countRemovedVersioned + countRemovedRepeatables;
+		if(!isDryRun() && totalChanges > 0) {
+			ConnectionUtil.doCommitIfNotAutocommit(conn);
+		}
+		else {
+			ConnectionUtil.doRollbackIfNotAutocommit(conn);
+		}
+		log.info("repair: #checksum-updated = "+countChecksumUpdated +
+				" ; #renamed = "+countRenamed +
+				" ; #removed-versioned = "+countRemovedVersioned +
+				" ; #removed-repeatables = "+countRemovedRepeatables +
+				" [elapsed = "+(System.currentTimeMillis()-initTime)+"ms]");
 	}
 
 	void handleValidationErrors(List<String> errors) {

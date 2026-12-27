@@ -56,6 +56,16 @@ public class MigrationDaoTest {
 			Assert.assertEquals(1, daoWithSchema.removeAllUnversioned(conn));
 			Assert.assertEquals(0, daoWithSchema.listUnversionedMigrations(conn).size());
 
+			Migration v1Renamed = new Migration("1.0", "1.0_renamed.sql", 777L);
+			Assert.assertEquals(1, daoWithSchema.updateScriptByVersion(v1Renamed, conn));
+			Assert.assertEquals(1, daoWithSchema.updateChecksumByVersion(v1Renamed, 777L, conn));
+			List<Migration> updatedV1 = daoWithSchema.listVersionedMigrations(conn);
+			Assert.assertEquals("1.0_renamed.sql", updatedV1.get(0).getScript());
+			Assert.assertEquals(Long.valueOf(777L), updatedV1.get(0).getCrc32());
+
+			Assert.assertEquals(1, daoWithSchema.updateChecksumByVersion(v1Renamed, null, conn));
+			Assert.assertNull(daoWithSchema.listVersionedMigrations(conn).get(0).getCrc32());
+
 			Assert.assertEquals(1, daoWithSchema.removeByVersion(v1, conn));
 			Assert.assertEquals(0, daoNoSchema.listVersionedMigrations(conn).size());
 		}
