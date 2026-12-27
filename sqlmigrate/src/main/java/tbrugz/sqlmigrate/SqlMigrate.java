@@ -5,6 +5,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -43,6 +44,7 @@ public class SqlMigrate extends BaseExecutor {
 	public static final String PROP_BASELINE_VERSION = PRODUCT_NAME + "." + "baseline-version";
 	public static final String PROP_TARGET_VERSION = PRODUCT_NAME + "." + "target-version";
 	public static final String PROP_MAX_MIGRATIONS = PRODUCT_NAME + "." + "max-migrations";
+	public static final String PROP_VALIDATE_ON_MIGRATE = PRODUCT_NAME + "." + "validate-on-migrate";
 	public static final String PROP_CHARSET = PRODUCT_NAME + "." + "scripts-charset";
 
 	static final String DEFAULT_MIGRATION_TABLE = "SQLMIGRATE_HISTORY"; //"sqlmigrate_history"; //"sqlm_changelog";
@@ -57,6 +59,7 @@ public class SqlMigrate extends BaseExecutor {
 		SETUP_AND_MIGRATE,
 		STATUS,
 		MIGRATE,
+		VALIDATE,
 		;
 
 		//static final String SETUP_PLUS_MIGRATE = "setup+migrate";
@@ -90,7 +93,8 @@ public class SqlMigrate extends BaseExecutor {
 	public static final String ACTION_MIGRATE = MigrateAction.MIGRATE.lower();
 	*/
 
-	static final boolean getChecksumForVersionedScripts = false;
+	static final boolean getChecksumForVersionedScripts = true;
+	static final boolean DEFAULT_VALIDATE_ON_MIGRATE = true;
 	
 	// common properties
 	MigrateAction action = null;
@@ -108,6 +112,7 @@ public class SqlMigrate extends BaseExecutor {
 	// migrate properties
 	String targetVersion = null;
 	Integer maxMigrations = null;
+	boolean validateOnMigrate = DEFAULT_VALIDATE_ON_MIGRATE;
 
 	@Override
 	public Log getLogger() {
@@ -187,6 +192,7 @@ public class SqlMigrate extends BaseExecutor {
 		if(maxMigrations!=null && maxMigrations < 0) {
 			throw new IllegalArgumentException("Invalid '"+PROP_MAX_MIGRATIONS+"' value (must be >= 0): "+maxMigrations);
 		}
+		validateOnMigrate = Utils.getPropBool(papp, PROP_VALIDATE_ON_MIGRATE, DEFAULT_VALIDATE_ON_MIGRATE);
 		charset = papp.getProperty(PROP_CHARSET, DataDumpUtils.CHARSET_UTF8);
 	}
 	
@@ -217,6 +223,9 @@ public class SqlMigrate extends BaseExecutor {
 				break;
 			case SETUP_AND_MIGRATE:
 				doSetupAndMigrate();
+				break;
+			case VALIDATE:
+				doValidate();
 				break;
 			default:
 				break;
@@ -291,6 +300,7 @@ public class SqlMigrate extends BaseExecutor {
 		baselineRepeatables = null;
 		targetVersion = null;
 		maxMigrations = null;
+		validateOnMigrate = DEFAULT_VALIDATE_ON_MIGRATE;
 	}
 	
 	void doSetupBaseline() throws SQLException, FileNotFoundException, IOException {
@@ -568,6 +578,10 @@ public class SqlMigrate extends BaseExecutor {
 		Set<DotVersion> intersect = MigrationIO.intersectSets(vio, vdb);
 		if(intersect.size()>0) {
 			log.info(intersect.size()+" migrations already executed: "+intersect);
+			List<String> appliedErrors = checkAppliedVersionedMigrations(mds, mios, intersect);
+			for(String err: appliedErrors) {
+				log.warn("validation warning: "+err);
+			}
 		}
 		
 		// show repeatable migrations
@@ -576,6 +590,107 @@ public class SqlMigrate extends BaseExecutor {
 		}
 		
 		ConnectionUtil.doRollbackIfNotAutocommit(conn);
+	}
+
+	/*
+	 * validate: verify migration table schema, no duplicate versions, no missing/renamed/modified applied migrations
+	 * does not perform any change in database (dry-run has no effect)
+	 */
+	public void doValidate() throws SQLException, FileNotFoundException, IOException {
+		log.info(">> validate action");
+		List<String> errors = new ArrayList<>();
+
+		// 1. check migration table schema
+		SchemaDiff diff = SchemaUtils.diffModel(conn, migrationsSchemaName, migrationsTable);
+		if(diff.getDiffListSize()>0) {
+			String msg = "migration table '"+(migrationsSchemaName!=null?migrationsSchemaName+".":"")+
+					migrationsTable+"' needs changes [diff: "+diff+"]";
+			errors.add(msg);
+			handleValidationErrors(errors);
+			return;
+		}
+
+		// 2. load versioned migrations from DB & FS
+		MigrationDao md = new MigrationDao(migrationsSchemaName, migrationsTable);
+		List<Migration> mds = md.listVersionedMigrations(conn);
+		MigrationIO.sortMigrationsByVersion(mds);
+
+		log.info("grabbing fs migrations from: "+versionedMigrationsDir);
+		List<Migration> mios = MigrationIO.listMigrations(new File(versionedMigrationsDir), true, getChecksumForVersionedScripts);
+		MigrationIO.sortMigrationsByVersion(mios);
+
+		boolean hasDbDuplicates = MigrationIO.hasDuplicatedVersions(mds);
+		boolean hasFsDuplicates = MigrationIO.hasDuplicatedVersions(mios);
+		if(hasDbDuplicates || hasFsDuplicates) {
+			errors.add("duplicated migration versions found "+
+					"[hasDbDuplicates="+hasDbDuplicates+";hasFsDuplicates="+hasFsDuplicates+"]");
+		}
+		else {
+			errors.addAll(validateVersionedMigrations(mds, mios));
+		}
+
+		// 3. check repeatable migrations (missing from FS)
+		if(repeatableMigrationsDir!=null) {
+			List<Migration> umd = md.listUnversionedMigrations(conn);
+			log.info("grabbing fs repeatable migrations from: "+repeatableMigrationsDir);
+			List<Migration> umfs = MigrationIO.listMigrations(new File(repeatableMigrationsDir), false, true);
+			Set<String> sdb = MigrationIO.getScriptSet(umd);
+			Set<String> sio = MigrationIO.getScriptSet(umfs);
+			Set<String> missingRep = MigrationIO.diffSets(sdb, sio);
+			if(missingRep.size()>0) {
+				errors.add(missingRep.size()+" executed repeatable migrations with no filesystem correspondence "+missingRep);
+			}
+		}
+
+		ConnectionUtil.doRollbackIfNotAutocommit(conn);
+		handleValidationErrors(errors);
+	}
+
+	void handleValidationErrors(List<String> errors) {
+		if(errors.isEmpty()) {
+			log.info("validation passed");
+			return;
+		}
+		for(String err: errors) {
+			log.error("validation error: "+err);
+		}
+		String summary = "validation failed with "+errors.size()+" error(s): "+errors;
+		if(failonerror) {
+			throw new IllegalStateException(summary);
+		}
+	}
+
+	static List<String> validateVersionedMigrations(List<Migration> mds, List<Migration> mios) {
+		List<String> errors = new ArrayList<>();
+		Set<DotVersion> vdb = MigrationIO.getVersionSet(mds);
+		Set<DotVersion> vio = MigrationIO.getVersionSet(mios);
+
+		Set<DotVersion> missingOnFs = MigrationIO.diffSets(vdb, vio);
+		if(missingOnFs.size()>0) {
+			errors.add(missingOnFs.size()+" executed migrations with no filesystem correspondence "+missingOnFs);
+		}
+
+		Set<DotVersion> intersect = MigrationIO.intersectSets(vio, vdb);
+		errors.addAll(checkAppliedVersionedMigrations(mds, mios, intersect));
+		return errors;
+	}
+
+	static List<String> checkAppliedVersionedMigrations(List<Migration> mds, List<Migration> mios, Set<DotVersion> intersect) {
+		List<String> errors = new ArrayList<>();
+		for(DotVersion v: intersect) {
+			Migration mdb = MigrationIO.getMigrationsFromVersion(mds, v).get(0);
+			Migration mfs = MigrationIO.getMigrationsFromVersion(mios, v).get(0);
+			if(!mdb.getScript().equals(mfs.getScript())) {
+				errors.add("script name mismatch for version '"+v+"': db='"+mdb.getScript()+"' ; fs='"+mfs.getScript()+"'");
+			}
+			if(mdb.getCrc32()==null) {
+				log.warn("migration version '"+v+"' [script="+mdb.getScript()+"] has null checksum in DB (skipping checksum comparison)");
+			}
+			else if(!mdb.matchesChecksum(mfs)) {
+				errors.add("checksum mismatch for version '"+v+"' [script="+mfs.getScript()+"]: db="+mdb.getChecksumString()+" ; fs="+mfs.getChecksumString());
+			}
+		}
+		return errors;
 	}
 	
 	void doStatus4RepeatableMigrations(MigrationDao md) throws SQLException, FileNotFoundException, IOException {
@@ -694,6 +809,14 @@ public class SqlMigrate extends BaseExecutor {
 				throw new IllegalStateException(message);
 			}
 			return;
+		}
+
+		if(validateOnMigrate) {
+			List<String> validationErrors = validateVersionedMigrations(mds, mios);
+			if(!validationErrors.isEmpty()) {
+				handleValidationErrors(validationErrors);
+				return;
+			}
 		}
 		
 		Set<DotVersion> vdb = MigrationIO.getVersionSet(mds);
