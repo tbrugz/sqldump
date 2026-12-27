@@ -45,6 +45,7 @@ public class SqlMigrate extends BaseExecutor {
 	public static final String PROP_TARGET_VERSION = PRODUCT_NAME + "." + "target-version";
 	public static final String PROP_MAX_MIGRATIONS = PRODUCT_NAME + "." + "max-migrations";
 	public static final String PROP_VALIDATE_ON_MIGRATE = PRODUCT_NAME + "." + "validate-on-migrate";
+	public static final String PROP_ALLOW_OUT_OF_ORDER = PRODUCT_NAME + "." + "allow-out-of-order";
 	public static final String PROP_CHARSET = PRODUCT_NAME + "." + "scripts-charset";
 
 	static final String DEFAULT_MIGRATION_TABLE = "SQLMIGRATE_HISTORY"; //"sqlmigrate_history"; //"sqlm_changelog";
@@ -95,6 +96,7 @@ public class SqlMigrate extends BaseExecutor {
 
 	static final boolean getChecksumForVersionedScripts = true;
 	static final boolean DEFAULT_VALIDATE_ON_MIGRATE = true;
+	static final boolean DEFAULT_ALLOW_OUT_OF_ORDER = false;
 	
 	// common properties
 	MigrateAction action = null;
@@ -113,6 +115,7 @@ public class SqlMigrate extends BaseExecutor {
 	String targetVersion = null;
 	Integer maxMigrations = null;
 	boolean validateOnMigrate = DEFAULT_VALIDATE_ON_MIGRATE;
+	boolean allowOutOfOrder = DEFAULT_ALLOW_OUT_OF_ORDER;
 
 	@Override
 	public Log getLogger() {
@@ -193,6 +196,7 @@ public class SqlMigrate extends BaseExecutor {
 			throw new IllegalArgumentException("Invalid '"+PROP_MAX_MIGRATIONS+"' value (must be >= 0): "+maxMigrations);
 		}
 		validateOnMigrate = Utils.getPropBool(papp, PROP_VALIDATE_ON_MIGRATE, DEFAULT_VALIDATE_ON_MIGRATE);
+		allowOutOfOrder = Utils.getPropBool(papp, PROP_ALLOW_OUT_OF_ORDER, DEFAULT_ALLOW_OUT_OF_ORDER);
 		charset = papp.getProperty(PROP_CHARSET, DataDumpUtils.CHARSET_UTF8);
 	}
 	
@@ -301,6 +305,7 @@ public class SqlMigrate extends BaseExecutor {
 		targetVersion = null;
 		maxMigrations = null;
 		validateOnMigrate = DEFAULT_VALIDATE_ON_MIGRATE;
+		allowOutOfOrder = DEFAULT_ALLOW_OUT_OF_ORDER;
 	}
 	
 	void doSetupBaseline() throws SQLException, FileNotFoundException, IOException {
@@ -574,6 +579,10 @@ public class SqlMigrate extends BaseExecutor {
 		Set<DotVersion> vio0 = MigrationIO.diffSets(vio, vdb);
 		if(vio0.size()>0) {
 			log.info(vio0.size()+" pending migrations: "+vio0);
+			Set<DotVersion> outOfOrder = findOutOfOrderVersions(mds, mios);
+			if(outOfOrder.size()>0) {
+				log.warn(outOfOrder.size()+" out-of-order pending migration(s): "+outOfOrder);
+			}
 		}
 		Set<DotVersion> intersect = MigrationIO.intersectSets(vio, vdb);
 		if(intersect.size()>0) {
@@ -627,6 +636,13 @@ public class SqlMigrate extends BaseExecutor {
 		}
 		else {
 			errors.addAll(validateVersionedMigrations(mds, mios));
+			if(!allowOutOfOrder) {
+				Set<DotVersion> outOfOrder = findOutOfOrderVersions(mds, mios);
+				if(outOfOrder.size()>0) {
+					errors.add(outOfOrder.size()+" out-of-order pending migration(s) found "+outOfOrder+
+							" (set '"+PROP_ALLOW_OUT_OF_ORDER+"=true' to allow)");
+				}
+			}
 		}
 
 		// 3. check repeatable migrations (missing from FS)
@@ -691,6 +707,27 @@ public class SqlMigrate extends BaseExecutor {
 			}
 		}
 		return errors;
+	}
+
+	static Set<DotVersion> findOutOfOrderVersions(List<Migration> mds, List<Migration> mios) {
+		Set<DotVersion> outOfOrder = new TreeSet<>();
+		if(mds.isEmpty()) { return outOfOrder; }
+		DotVersion maxDbVersion = null;
+		for(Migration m: mds) {
+			DotVersion v = m.getVersion();
+			if(maxDbVersion==null || v.compareTo(maxDbVersion) > 0) {
+				maxDbVersion = v;
+			}
+		}
+		Set<DotVersion> vdb = MigrationIO.getVersionSet(mds);
+		Set<DotVersion> vio = MigrationIO.getVersionSet(mios);
+		Set<DotVersion> pending = MigrationIO.diffSets(vio, vdb);
+		for(DotVersion v: pending) {
+			if(v.compareTo(maxDbVersion) < 0) {
+				outOfOrder.add(v);
+			}
+		}
+		return outOfOrder;
 	}
 	
 	void doStatus4RepeatableMigrations(MigrationDao md) throws SQLException, FileNotFoundException, IOException {
@@ -815,6 +852,19 @@ public class SqlMigrate extends BaseExecutor {
 			List<String> validationErrors = validateVersionedMigrations(mds, mios);
 			if(!validationErrors.isEmpty()) {
 				handleValidationErrors(validationErrors);
+				return;
+			}
+		}
+
+		if(!allowOutOfOrder) {
+			Set<DotVersion> outOfOrder = findOutOfOrderVersions(mds, mios);
+			if(outOfOrder.size()>0) {
+				String message = outOfOrder.size()+" out-of-order pending migration(s) found "+outOfOrder+
+						" (set '"+PROP_ALLOW_OUT_OF_ORDER+"=true' to allow). can't proceed";
+				log.error(message);
+				if(failonerror) {
+					throw new IllegalStateException(message);
+				}
 				return;
 			}
 		}
