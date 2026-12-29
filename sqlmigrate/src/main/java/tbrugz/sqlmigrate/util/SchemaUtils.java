@@ -42,6 +42,7 @@ public class SchemaUtils {
 	static final String TRUE = "true";
 
 	static final String MODEL_PATH = "/tbrugz/sqlmigrate/sqlmigrate-schema.xml";
+	static final String LOCK_MODEL_PATH = "/tbrugz/sqlmigrate/sqlmigrate-lock-schema.xml";
 	
 	static Properties getJdbcGrabProperties(String schemaNames, String tableNames) {
 		Properties grabProps = new Properties();
@@ -178,8 +179,16 @@ public class SchemaUtils {
 	}
 	
 	public static SchemaDiff diffModel(Connection conn, String schemaName, String tableName) {
+		return diffModel(conn, schemaName, tableName, MODEL_PATH);
+	}
+
+	public static SchemaDiff diffLockModel(Connection conn, String schemaName, String tableName) {
+		return diffModel(conn, schemaName, tableName, LOCK_MODEL_PATH);
+	}
+
+	public static SchemaDiff diffModel(Connection conn, String schemaName, String tableName, String modelPath) {
 		// grab models
-		SchemaModel model = getModelFromXmlResource(MODEL_PATH);
+		SchemaModel model = getModelFromXmlResource(modelPath);
 		if(model.getTables().size()!=1) {
 			throw new IllegalStateException("model.getTables().size() != 1 ["+model.getTables().size()+"]");
 		}

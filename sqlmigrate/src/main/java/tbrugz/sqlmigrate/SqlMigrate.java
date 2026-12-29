@@ -3,12 +3,15 @@ package tbrugz.sqlmigrate;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 
 import javax.naming.NamingException;
 
@@ -50,9 +53,14 @@ public class SqlMigrate extends BaseExecutor {
 	public static final String PROP_REPAIR_SCRIPT_NAMES = PRODUCT_NAME + "." + "repair-script-names";
 	public static final String PROP_REPAIR_REMOVE_MISSING = PRODUCT_NAME + "." + "repair-remove-missing";
 	public static final String PROP_REPAIR_VERSIONS = PRODUCT_NAME + "." + "repair-versions";
+	public static final String PROP_REPAIR_RELEASE_LOCK = PRODUCT_NAME + "." + "repair-release-lock";
+	public static final String PROP_USE_LOCK = PRODUCT_NAME + "." + "use-lock";
+	public static final String PROP_LOCK_TABLE = PRODUCT_NAME + "." + "lock-table";
+	public static final String PROP_LOCK_WAIT_SECONDS = PRODUCT_NAME + "." + "lock-wait-seconds";
 	public static final String PROP_CHARSET = PRODUCT_NAME + "." + "scripts-charset";
 
 	static final String DEFAULT_MIGRATION_TABLE = "SQLMIGRATE_HISTORY"; //"sqlmigrate_history"; //"sqlm_changelog";
+	static final String DEFAULT_LOCK_TABLE = "SQLMIGRATE_LOCK";
 	static final String DEFAULT_MIGRATIONS_DIR = ".";
 	static final String DEFAULT_REPEATABLE_MIGRATIONS_DIR = null;
 
@@ -105,6 +113,10 @@ public class SqlMigrate extends BaseExecutor {
 	static final boolean DEFAULT_REPAIR_CHECKSUMS = true;
 	static final boolean DEFAULT_REPAIR_SCRIPT_NAMES = true;
 	static final boolean DEFAULT_REPAIR_REMOVE_MISSING = false;
+	static final boolean DEFAULT_REPAIR_RELEASE_LOCK = false;
+	static final boolean DEFAULT_USE_LOCK = false;
+	static final int DEFAULT_LOCK_WAIT_SECONDS = 0;
+	static final long LOCK_POLL_INTERVAL_MS = 250L;
 	
 	// common properties
 	MigrateAction action = null;
@@ -130,6 +142,12 @@ public class SqlMigrate extends BaseExecutor {
 	boolean repairScriptNames = DEFAULT_REPAIR_SCRIPT_NAMES;
 	boolean repairRemoveMissing = DEFAULT_REPAIR_REMOVE_MISSING;
 	List<String> repairVersions = null;
+	boolean repairReleaseLock = DEFAULT_REPAIR_RELEASE_LOCK;
+
+	// lock properties
+	boolean useLock = DEFAULT_USE_LOCK;
+	String lockTable = DEFAULT_LOCK_TABLE;
+	int lockWaitSeconds = DEFAULT_LOCK_WAIT_SECONDS;
 
 	@Override
 	public Log getLogger() {
@@ -215,6 +233,16 @@ public class SqlMigrate extends BaseExecutor {
 		repairScriptNames = Utils.getPropBool(papp, PROP_REPAIR_SCRIPT_NAMES, DEFAULT_REPAIR_SCRIPT_NAMES);
 		repairRemoveMissing = Utils.getPropBool(papp, PROP_REPAIR_REMOVE_MISSING, DEFAULT_REPAIR_REMOVE_MISSING);
 		repairVersions = Utils.getStringListFromProp(papp, PROP_REPAIR_VERSIONS, ",");
+		repairReleaseLock = Utils.getPropBool(papp, PROP_REPAIR_RELEASE_LOCK, DEFAULT_REPAIR_RELEASE_LOCK);
+		useLock = Utils.getPropBool(papp, PROP_USE_LOCK, DEFAULT_USE_LOCK);
+		lockTable = papp.getProperty(PROP_LOCK_TABLE, DEFAULT_LOCK_TABLE);
+		Integer lockWaitSecProp = Utils.getPropInt(papp, PROP_LOCK_WAIT_SECONDS);
+		if(lockWaitSecProp!=null) {
+			if(lockWaitSecProp < 0) {
+				throw new IllegalArgumentException("Invalid '"+PROP_LOCK_WAIT_SECONDS+"' value (must be >= 0): "+lockWaitSecProp);
+			}
+			lockWaitSeconds = lockWaitSecProp;
+		}
 		charset = papp.getProperty(PROP_CHARSET, DataDumpUtils.CHARSET_UTF8);
 	}
 	
@@ -278,9 +306,84 @@ public class SqlMigrate extends BaseExecutor {
 		return "";
 	}
 	
+	String qualifiedTableName(String table) {
+		return (migrationsSchemaName!=null?migrationsSchemaName+".":"") + table;
+	}
+
+	static String createLockOwner() {
+		String user = System.getProperty("user.name", "unknown");
+		String host = "unknown";
+		try {
+			host = InetAddress.getLocalHost().getHostName();
+		}
+		catch(UnknownHostException e) {
+			log.debug("could not resolve local host name: "+e);
+		}
+		String uid = UUID.randomUUID().toString().substring(0, 8);
+		String owner = user + "@" + host + ":" + uid;
+		if(owner.length() > 255) {
+			owner = owner.substring(0, 255);
+		}
+		return owner;
+	}
+
+	String acquireLock() throws SQLException {
+		MigrationLockDao lockDao = new MigrationLockDao(migrationsSchemaName, lockTable);
+		String owner = createLockOwner();
+		long deadline = System.currentTimeMillis() + (lockWaitSeconds * 1000L);
+		boolean waited = false;
+		while(true) {
+			if(lockDao.acquire(conn, owner)) {
+				log.info("acquired migration lock ["+owner+"] on table '"+qualifiedTableName(lockTable)+"'");
+				return owner;
+			}
+			long remaining = deadline - System.currentTimeMillis();
+			if(remaining <= 0) {
+				break;
+			}
+			if(!waited) {
+				MigrationLockDao.LockInfo info = lockDao.getLockInfo(conn);
+				log.info("migration lock on '"+qualifiedTableName(lockTable)+"' is held ["+info+"]; waiting up to "+lockWaitSeconds+"s...");
+				waited = true;
+			}
+			try {
+				Thread.sleep(Math.min(LOCK_POLL_INTERVAL_MS, remaining));
+			}
+			catch(InterruptedException e) {
+				Thread.currentThread().interrupt();
+				break;
+			}
+		}
+		MigrationLockDao.LockInfo info = lockDao.getLockInfo(conn);
+		String message = "could not acquire migration lock on table '"+qualifiedTableName(lockTable)+"'"
+				+ (lockWaitSeconds > 0 ? " after "+lockWaitSeconds+"s" : "")
+				+ (info!=null ? " [held by: "+info+"]" : "");
+		log.error(message);
+		if(failonerror) {
+			throw new IllegalStateException(message);
+		}
+		return null;
+	}
+
+	void releaseLock(String owner) {
+		MigrationLockDao lockDao = new MigrationLockDao(migrationsSchemaName, lockTable);
+		try {
+			boolean released = lockDao.release(conn, owner);
+			if(released) {
+				log.info("released migration lock ["+owner+"] on table '"+qualifiedTableName(lockTable)+"'");
+			}
+			else {
+				log.warn("migration lock ["+owner+"] was not found on table '"+qualifiedTableName(lockTable)+"' (already released)");
+			}
+		}
+		catch(SQLException e) {
+			log.error("error releasing migration lock ["+owner+"] on table '"+qualifiedTableName(lockTable)+"': "+e, e);
+		}
+	}
+
 	/*
 	 * setup: create (if needed) the migration table
-	 * only changes migration-table
+	 * only changes migration-table (and lock-table when use-lock=true)
 	 * populate/baseline: populate migration table with scripts from migration dir as if they had already executed (optional param: baseline-version)
 	 * dry-run: show if table would be created ; [populate/baseline] show scripts that would be populated 
 	 */
@@ -295,16 +398,42 @@ public class SqlMigrate extends BaseExecutor {
 		else {
 			log.info("no diffs to apply [diff.getDiffListSize() = "+diff.getDiffListSize()+"]");
 		}
+		if(useLock) {
+			SchemaDiff lockDiff = SchemaUtils.diffLockModel(conn, migrationsSchemaName, lockTable);
+			if(lockDiff.getDiffListSize()>0) {
+				log.info("lock table diffs found [#"+lockDiff.getDiffListSize()+"]");
+				SchemaDiff.logInfo(lockDiff);
+				SchemaUtils.applySchemaDiff(lockDiff, conn, !isDryRun());
+			}
+			else {
+				log.info("no lock table diffs to apply [lockDiff.getDiffListSize() = "+lockDiff.getDiffListSize()+"]");
+			}
+		}
 		if(baseline || (baselineRepeatables != null)) {
 			if(diff.getDiffListSize()>0 && isDryRun()) {
 				log.warn("diffs found [diff.getDiffListSize() = "+diff.getDiffListSize()+"] & dry-run active (diffs not applied): can't baseline");
 			}
 			else {
-				if(baseline) {
-					doSetupBaseline();
+				String lockOwner = null;
+				if(useLock && !isDryRun()) {
+					lockOwner = acquireLock();
+					if(lockOwner==null) {
+						ConnectionUtil.doRollbackIfNotAutocommit(conn);
+						return;
+					}
 				}
-				if(baselineRepeatables!=null) {
-					doSetupBaselineRepeatables();
+				try {
+					if(baseline) {
+						doSetupBaseline();
+					}
+					if(baselineRepeatables!=null) {
+						doSetupBaselineRepeatables();
+					}
+				}
+				finally {
+					if(lockOwner!=null) {
+						releaseLock(lockOwner);
+					}
 				}
 			}
 		}
@@ -331,6 +460,10 @@ public class SqlMigrate extends BaseExecutor {
 		repairScriptNames = DEFAULT_REPAIR_SCRIPT_NAMES;
 		repairRemoveMissing = DEFAULT_REPAIR_REMOVE_MISSING;
 		repairVersions = null;
+		repairReleaseLock = DEFAULT_REPAIR_RELEASE_LOCK;
+		useLock = DEFAULT_USE_LOCK;
+		lockTable = DEFAULT_LOCK_TABLE;
+		lockWaitSeconds = DEFAULT_LOCK_WAIT_SECONDS;
 	}
 	
 	void doSetupBaseline() throws SQLException, FileNotFoundException, IOException {
@@ -545,6 +678,23 @@ public class SqlMigrate extends BaseExecutor {
 			log.info("migration table '"+(migrationsSchemaName!=null?migrationsSchemaName+".":"")+
 					migrationsTable+"' is up-to-date");
 		}
+		if(useLock) {
+			SchemaDiff lockDiff = SchemaUtils.diffLockModel(conn, migrationsSchemaName, lockTable);
+			if(lockDiff.getDiffListSize()>0) {
+				log.info("lock table '"+qualifiedTableName(lockTable)+"' needs changes [diff: "+lockDiff+"]");
+				log.info("lock table changes: "+lockDiff.getChildren());
+			}
+			else {
+				MigrationLockDao lockDao = new MigrationLockDao(migrationsSchemaName, lockTable);
+				MigrationLockDao.LockInfo info = lockDao.getLockInfo(conn);
+				if(info!=null) {
+					log.warn("lock table '"+qualifiedTableName(lockTable)+"' is currently LOCKED ["+info+"]");
+				}
+				else {
+					log.info("lock table '"+qualifiedTableName(lockTable)+"' is up-to-date and unlocked");
+				}
+			}
+		}
 		
 		// show migrations
 		MigrationDao md = new MigrationDao(migrationsSchemaName, migrationsTable);
@@ -708,6 +858,28 @@ public class SqlMigrate extends BaseExecutor {
 			log.info("repair-versions = "+allowedVersions);
 		}
 
+		// optionally force-release stuck lock row before acquiring lock or repairing metadata
+		if(repairReleaseLock) {
+			SchemaDiff lockDiff = SchemaUtils.diffLockModel(conn, migrationsSchemaName, lockTable);
+			if(lockDiff.getDiffListSize()>0) {
+				String message = "lock table '"+qualifiedTableName(lockTable)+"' needs changes [diff: "+lockDiff+"]. can't release lock";
+				log.error(message);
+				if(failonerror) {
+					throw new IllegalStateException(message);
+				}
+				return;
+			}
+			MigrationLockDao lockDao = new MigrationLockDao(migrationsSchemaName, lockTable);
+			if(!isDryRun()) {
+				int released = lockDao.forceRelease(conn);
+				log.info("repair: force-released "+released+" lock row(s) from '"+qualifiedTableName(lockTable)+"'");
+			}
+			else {
+				MigrationLockDao.LockInfo info = lockDao.getLockInfo(conn);
+				log.info("repair: would force-release lock on '"+qualifiedTableName(lockTable)+"' [currently: "+(info!=null?info:"unlocked")+"] [dry-run is true]");
+			}
+		}
+
 		// check migration table schema
 		SchemaDiff diff = SchemaUtils.diffModel(conn, migrationsSchemaName, migrationsTable);
 		if(diff.getDiffListSize()>0) {
@@ -720,129 +892,144 @@ public class SqlMigrate extends BaseExecutor {
 			return;
 		}
 
-		MigrationDao md = new MigrationDao(migrationsSchemaName, migrationsTable);
-		List<Migration> mds = md.listVersionedMigrations(conn);
-		MigrationIO.sortMigrationsByVersion(mds);
-
-		log.info("grabbing fs migrations from: "+versionedMigrationsDir);
-		List<Migration> mios = MigrationIO.listMigrations(new File(versionedMigrationsDir), true, getChecksumForVersionedScripts);
-		MigrationIO.sortMigrationsByVersion(mios);
-
-		boolean hasDbDuplicates = MigrationIO.hasDuplicatedVersions(mds);
-		boolean hasFsDuplicates = MigrationIO.hasDuplicatedVersions(mios);
-		if(hasDbDuplicates || hasFsDuplicates) {
-			String message = "duplicated migration versions found "+
-					"[hasDbDuplicates="+hasDbDuplicates+";hasFsDuplicates="+hasFsDuplicates+"]. can't proceed";
-			log.error(message);
-			if(failonerror) {
-				throw new IllegalStateException(message);
-			}
-			return;
-		}
-
-		long countChecksumUpdated = 0, countRenamed = 0, countRemovedVersioned = 0, countRemovedRepeatables = 0;
-
-		Set<DotVersion> vdb = MigrationIO.getVersionSet(mds);
-		Set<DotVersion> vio = MigrationIO.getVersionSet(mios);
-		Set<DotVersion> intersect = MigrationIO.intersectSets(vio, vdb);
-
-		// 1. repair renamed scripts & checksums for applied versioned migrations
-		for(DotVersion v: intersect) {
-			if(allowedVersions!=null && !allowedVersions.contains(v)) {
-				continue;
-			}
-			Migration mdb = MigrationIO.getMigrationsFromVersion(mds, v).get(0);
-			Migration mfs = MigrationIO.getMigrationsFromVersion(mios, v).get(0);
-
-			if(repairScriptNames && !mdb.getScript().equals(mfs.getScript())) {
-				if(!isDryRun()) {
-					log.info("updating script name for version '"+v+"': '"+mdb.getScript()+"' -> '"+mfs.getScript()+"'");
-					md.updateScriptByVersion(mfs, conn);
-				}
-				else {
-					log.info("would update script name for version '"+v+"': '"+mdb.getScript()+"' -> '"+mfs.getScript()+"' [dry-run is true]");
-				}
-				countRenamed++;
-			}
-
-			if(repairChecksums && (mdb.getCrc32()==null || !mdb.matchesChecksum(mfs))) {
-				if(!isDryRun()) {
-					log.info("updating checksum for version '"+v+"' [script="+mfs.getScript()+"]: "+mdb.getChecksumString()+" -> "+mfs.getChecksumString());
-					md.updateChecksumByVersion(mfs, mfs.getCrc32(), conn);
-				}
-				else {
-					log.info("would update checksum for version '"+v+"' [script="+mfs.getScript()+"]: "+mdb.getChecksumString()+" -> "+mfs.getChecksumString()+" [dry-run is true]");
-				}
-				countChecksumUpdated++;
+		String lockOwner = null;
+		if(useLock && !isDryRun()) {
+			lockOwner = acquireLock();
+			if(lockOwner==null) {
+				return;
 			}
 		}
 
-		// 2. optionally remove applied versioned migrations missing from FS
-		Set<DotVersion> missingOnFs = MigrationIO.diffSets(vdb, vio);
-		if(missingOnFs.size()>0) {
-			if(repairRemoveMissing) {
-				for(DotVersion v: missingOnFs) {
-					if(allowedVersions!=null && !allowedVersions.contains(v)) {
-						continue;
-					}
-					Migration mdb = MigrationIO.getMigrationsFromVersion(mds, v).get(0);
+		try {
+			MigrationDao md = new MigrationDao(migrationsSchemaName, migrationsTable);
+			List<Migration> mds = md.listVersionedMigrations(conn);
+			MigrationIO.sortMigrationsByVersion(mds);
+
+			log.info("grabbing fs migrations from: "+versionedMigrationsDir);
+			List<Migration> mios = MigrationIO.listMigrations(new File(versionedMigrationsDir), true, getChecksumForVersionedScripts);
+			MigrationIO.sortMigrationsByVersion(mios);
+
+			boolean hasDbDuplicates = MigrationIO.hasDuplicatedVersions(mds);
+			boolean hasFsDuplicates = MigrationIO.hasDuplicatedVersions(mios);
+			if(hasDbDuplicates || hasFsDuplicates) {
+				String message = "duplicated migration versions found "+
+						"[hasDbDuplicates="+hasDbDuplicates+";hasFsDuplicates="+hasFsDuplicates+"]. can't proceed";
+				log.error(message);
+				if(failonerror) {
+					throw new IllegalStateException(message);
+				}
+				return;
+			}
+
+			long countChecksumUpdated = 0, countRenamed = 0, countRemovedVersioned = 0, countRemovedRepeatables = 0;
+
+			Set<DotVersion> vdb = MigrationIO.getVersionSet(mds);
+			Set<DotVersion> vio = MigrationIO.getVersionSet(mios);
+			Set<DotVersion> intersect = MigrationIO.intersectSets(vio, vdb);
+
+			// 1. repair renamed scripts & checksums for applied versioned migrations
+			for(DotVersion v: intersect) {
+				if(allowedVersions!=null && !allowedVersions.contains(v)) {
+					continue;
+				}
+				Migration mdb = MigrationIO.getMigrationsFromVersion(mds, v).get(0);
+				Migration mfs = MigrationIO.getMigrationsFromVersion(mios, v).get(0);
+
+				if(repairScriptNames && !mdb.getScript().equals(mfs.getScript())) {
 					if(!isDryRun()) {
-						log.info("removing missing versioned migration "+mdb);
-						md.removeByVersion(mdb, conn);
+						log.info("updating script name for version '"+v+"': '"+mdb.getScript()+"' -> '"+mfs.getScript()+"'");
+						md.updateScriptByVersion(mfs, conn);
 					}
 					else {
-						log.info("would remove missing versioned migration "+mdb+" [dry-run is true]");
+						log.info("would update script name for version '"+v+"': '"+mdb.getScript()+"' -> '"+mfs.getScript()+"' [dry-run is true]");
 					}
-					countRemovedVersioned++;
+					countRenamed++;
+				}
+
+				if(repairChecksums && (mdb.getCrc32()==null || !mdb.matchesChecksum(mfs))) {
+					if(!isDryRun()) {
+						log.info("updating checksum for version '"+v+"' [script="+mfs.getScript()+"]: "+mdb.getChecksumString()+" -> "+mfs.getChecksumString());
+						md.updateChecksumByVersion(mfs, mfs.getCrc32(), conn);
+					}
+					else {
+						log.info("would update checksum for version '"+v+"' [script="+mfs.getScript()+"]: "+mdb.getChecksumString()+" -> "+mfs.getChecksumString()+" [dry-run is true]");
+					}
+					countChecksumUpdated++;
 				}
 			}
-			else {
-				log.warn(missingOnFs.size()+" executed migrations with no filesystem correspondence "+missingOnFs+
-						" (set '"+PROP_REPAIR_REMOVE_MISSING+"=true' to remove)");
-			}
-		}
 
-		// 3. optionally remove applied repeatable migrations missing from FS (skipped if scoped via repair-versions)
-		if(repeatableMigrationsDir!=null && allowedVersions==null) {
-			List<Migration> umd = md.listUnversionedMigrations(conn);
-			log.info("grabbing fs repeatable migrations from: "+repeatableMigrationsDir);
-			List<Migration> umfs = MigrationIO.listMigrations(new File(repeatableMigrationsDir), false, true);
-			Set<String> sdb = MigrationIO.getScriptSet(umd);
-			Set<String> sio = MigrationIO.getScriptSet(umfs);
-			Set<String> missingRep = MigrationIO.diffSets(sdb, sio);
-			if(missingRep.size()>0) {
+			// 2. optionally remove applied versioned migrations missing from FS
+			Set<DotVersion> missingOnFs = MigrationIO.diffSets(vdb, vio);
+			if(missingOnFs.size()>0) {
 				if(repairRemoveMissing) {
-					for(String script: missingRep) {
-						Migration mdb = MigrationIO.getMigrationsFromScript(umd, script).get(0);
+					for(DotVersion v: missingOnFs) {
+						if(allowedVersions!=null && !allowedVersions.contains(v)) {
+							continue;
+						}
+						Migration mdb = MigrationIO.getMigrationsFromVersion(mds, v).get(0);
 						if(!isDryRun()) {
-							log.info("removing missing repeatable migration "+mdb);
-							md.removeByScript(mdb, conn);
+							log.info("removing missing versioned migration "+mdb);
+							md.removeByVersion(mdb, conn);
 						}
 						else {
-							log.info("would remove missing repeatable migration "+mdb+" [dry-run is true]");
+							log.info("would remove missing versioned migration "+mdb+" [dry-run is true]");
 						}
-						countRemovedRepeatables++;
+						countRemovedVersioned++;
 					}
 				}
 				else {
-					log.warn(missingRep.size()+" executed repeatable migrations with no filesystem correspondence "+missingRep+
+					log.warn(missingOnFs.size()+" executed migrations with no filesystem correspondence "+missingOnFs+
 							" (set '"+PROP_REPAIR_REMOVE_MISSING+"=true' to remove)");
 				}
 			}
-		}
 
-		long totalChanges = countChecksumUpdated + countRenamed + countRemovedVersioned + countRemovedRepeatables;
-		if(!isDryRun() && totalChanges > 0) {
-			ConnectionUtil.doCommitIfNotAutocommit(conn);
+			// 3. optionally remove applied repeatable migrations missing from FS (skipped if scoped via repair-versions)
+			if(repeatableMigrationsDir!=null && allowedVersions==null) {
+				List<Migration> umd = md.listUnversionedMigrations(conn);
+				log.info("grabbing fs repeatable migrations from: "+repeatableMigrationsDir);
+				List<Migration> umfs = MigrationIO.listMigrations(new File(repeatableMigrationsDir), false, true);
+				Set<String> sdb = MigrationIO.getScriptSet(umd);
+				Set<String> sio = MigrationIO.getScriptSet(umfs);
+				Set<String> missingRep = MigrationIO.diffSets(sdb, sio);
+				if(missingRep.size()>0) {
+					if(repairRemoveMissing) {
+						for(String script: missingRep) {
+							Migration mdb = MigrationIO.getMigrationsFromScript(umd, script).get(0);
+							if(!isDryRun()) {
+								log.info("removing missing repeatable migration "+mdb);
+								md.removeByScript(mdb, conn);
+							}
+							else {
+								log.info("would remove missing repeatable migration "+mdb+" [dry-run is true]");
+							}
+							countRemovedRepeatables++;
+						}
+					}
+					else {
+						log.warn(missingRep.size()+" executed repeatable migrations with no filesystem correspondence "+missingRep+
+								" (set '"+PROP_REPAIR_REMOVE_MISSING+"=true' to remove)");
+					}
+				}
+			}
+
+			long totalChanges = countChecksumUpdated + countRenamed + countRemovedVersioned + countRemovedRepeatables;
+			if(!isDryRun() && totalChanges > 0) {
+				ConnectionUtil.doCommitIfNotAutocommit(conn);
+			}
+			else {
+				ConnectionUtil.doRollbackIfNotAutocommit(conn);
+			}
+			log.info("repair: #checksum-updated = "+countChecksumUpdated +
+					" ; #renamed = "+countRenamed +
+					" ; #removed-versioned = "+countRemovedVersioned +
+					" ; #removed-repeatables = "+countRemovedRepeatables +
+					" [elapsed = "+(System.currentTimeMillis()-initTime)+"ms]");
 		}
-		else {
-			ConnectionUtil.doRollbackIfNotAutocommit(conn);
+		finally {
+			if(lockOwner!=null) {
+				releaseLock(lockOwner);
+			}
 		}
-		log.info("repair: #checksum-updated = "+countChecksumUpdated +
-				" ; #renamed = "+countRenamed +
-				" ; #removed-versioned = "+countRemovedVersioned +
-				" ; #removed-repeatables = "+countRemovedRepeatables +
-				" [elapsed = "+(System.currentTimeMillis()-initTime)+"ms]");
 	}
 
 	void handleValidationErrors(List<String> errors) {
@@ -1010,90 +1197,124 @@ public class SqlMigrate extends BaseExecutor {
 		if(maxMigrations!=null) {
 			log.info("max-migrations = "+maxMigrations);
 		}
-		
-		MigrationDao md = new MigrationDao(migrationsSchemaName, migrationsTable);
-		List<Migration> mds = md.listVersionedMigrations(conn);
-		MigrationIO.sortMigrationsByVersion(mds);
 
-		log.info("grabbing fs migrations from: "+versionedMigrationsDir);
-		List<Migration> mios = MigrationIO.listMigrations(new File(versionedMigrationsDir), true, getChecksumForVersionedScripts);
-		MigrationIO.sortMigrationsByVersion(mios);
-
-		boolean hasDbDuplicates = MigrationIO.hasDuplicatedVersions(mds);
-		boolean hasFsDuplicates = MigrationIO.hasDuplicatedVersions(mios);
-		if(hasDbDuplicates || hasFsDuplicates) {
-			String message = "duplicated migration versions found "+
-					"[hasDbDuplicates="+hasDbDuplicates+";hasFsDuplicates="+hasFsDuplicates+"]. can't proceed";
-			log.error(message);
-			if(failonerror) {
-				throw new IllegalStateException(message);
-			}
-			return;
-		}
-
-		if(validateOnMigrate) {
-			List<String> validationErrors = validateVersionedMigrations(mds, mios);
-			if(!validationErrors.isEmpty()) {
-				handleValidationErrors(validationErrors);
+		String lockOwner = null;
+		if(useLock && !isDryRun()) {
+			lockOwner = acquireLock();
+			if(lockOwner==null) {
 				return;
 			}
 		}
 
-		if(!allowOutOfOrder) {
-			Set<DotVersion> outOfOrder = findOutOfOrderVersions(mds, mios);
-			if(outOfOrder.size()>0) {
-				String message = outOfOrder.size()+" out-of-order pending migration(s) found "+outOfOrder+
-						" (set '"+PROP_ALLOW_OUT_OF_ORDER+"=true' to allow). can't proceed";
+		try {
+			MigrationDao md = new MigrationDao(migrationsSchemaName, migrationsTable);
+			List<Migration> mds = md.listVersionedMigrations(conn);
+			MigrationIO.sortMigrationsByVersion(mds);
+
+			log.info("grabbing fs migrations from: "+versionedMigrationsDir);
+			List<Migration> mios = MigrationIO.listMigrations(new File(versionedMigrationsDir), true, getChecksumForVersionedScripts);
+			MigrationIO.sortMigrationsByVersion(mios);
+
+			boolean hasDbDuplicates = MigrationIO.hasDuplicatedVersions(mds);
+			boolean hasFsDuplicates = MigrationIO.hasDuplicatedVersions(mios);
+			if(hasDbDuplicates || hasFsDuplicates) {
+				String message = "duplicated migration versions found "+
+						"[hasDbDuplicates="+hasDbDuplicates+";hasFsDuplicates="+hasFsDuplicates+"]. can't proceed";
 				log.error(message);
 				if(failonerror) {
 					throw new IllegalStateException(message);
 				}
 				return;
 			}
-		}
-		
-		Set<DotVersion> vdb = MigrationIO.getVersionSet(mds);
-		Set<DotVersion> vio = MigrationIO.getVersionSet(mios);
-		Set<DotVersion> pendingMigVers = MigrationIO.diffSets(vio, vdb);
-		if(pendingMigVers.size()>0) {
-			log.info(pendingMigVers.size()+" pending migrations: "+pendingMigVers);
-		}
 
-		/*
-		Set<DotVersion> intersect = MigrationIO.intersectSets(vio, vdb);
-		if(intersect.size()>0) {
-			log.info(intersect.size()+" migrations already executed: "+intersect);
-		}
-		*/
-		/*
-		for(DotVersion v: pendingMigVers) {
-			Migration m = MigrationIO.getMigrationsFromVersion(mios, v).get(0);
-			if(!isDryRun()) {
-				//XXX...
+			if(validateOnMigrate) {
+				List<String> validationErrors = validateVersionedMigrations(mds, mios);
+				if(!validationErrors.isEmpty()) {
+					handleValidationErrors(validationErrors);
+					return;
+				}
 			}
-		}
-		*/
 
-		long countExecuted = 0, countNotRun = 0, countSkipped = 0;
-		try {
-			//List<Migration> pendingMigs = new ArrayList<>();
-			for(Migration m: mios) {
-				DotVersion fsmv = m.getVersion();
-				if(vdb.contains(fsmv)) {
-					// db already has this migration, do nothing
-					log.debug("migration "+m+" already executed. doing nothing");
-					countNotRun += 1;
+			if(!allowOutOfOrder) {
+				Set<DotVersion> outOfOrder = findOutOfOrderVersions(mds, mios);
+				if(outOfOrder.size()>0) {
+					String message = outOfOrder.size()+" out-of-order pending migration(s) found "+outOfOrder+
+							" (set '"+PROP_ALLOW_OUT_OF_ORDER+"=true' to allow). can't proceed";
+					log.error(message);
+					if(failonerror) {
+						throw new IllegalStateException(message);
+					}
+					return;
 				}
-				else if(upperVersion!=null && upperVersion.compareTo(fsmv) < 0) {
-					log.info("migration "+m+" skipped: version '"+fsmv+"' greater than target-version '"+upperVersion+"'");
-					countSkipped += 1;
+			}
+			
+			Set<DotVersion> vdb = MigrationIO.getVersionSet(mds);
+			Set<DotVersion> vio = MigrationIO.getVersionSet(mios);
+			Set<DotVersion> pendingMigVers = MigrationIO.diffSets(vio, vdb);
+			if(pendingMigVers.size()>0) {
+				log.info(pendingMigVers.size()+" pending migrations: "+pendingMigVers);
+			}
+
+			/*
+			Set<DotVersion> intersect = MigrationIO.intersectSets(vio, vdb);
+			if(intersect.size()>0) {
+				log.info(intersect.size()+" migrations already executed: "+intersect);
+			}
+			*/
+			/*
+			for(DotVersion v: pendingMigVers) {
+				Migration m = MigrationIO.getMigrationsFromVersion(mios, v).get(0);
+				if(!isDryRun()) {
+					//XXX...
 				}
-				else if(maxMigrations!=null && countExecuted >= maxMigrations) {
-					log.info("migration "+m+" skipped: max-migrations limit reached ["+maxMigrations+"]");
-					countSkipped += 1;
+			}
+			*/
+
+			long countExecuted = 0, countNotRun = 0, countSkipped = 0;
+			try {
+				//List<Migration> pendingMigs = new ArrayList<>();
+				for(Migration m: mios) {
+					DotVersion fsmv = m.getVersion();
+					if(vdb.contains(fsmv)) {
+						// db already has this migration, do nothing
+						log.debug("migration "+m+" already executed. doing nothing");
+						countNotRun += 1;
+					}
+					else if(upperVersion!=null && upperVersion.compareTo(fsmv) < 0) {
+						log.info("migration "+m+" skipped: version '"+fsmv+"' greater than target-version '"+upperVersion+"'");
+						countSkipped += 1;
+					}
+					else if(maxMigrations!=null && countExecuted >= maxMigrations) {
+						log.info("migration "+m+" skipped: max-migrations limit reached ["+maxMigrations+"]");
+						countSkipped += 1;
+					}
+					else {
+						//pendingMigs.add(m);
+						if(!isDryRun()) {
+							// insert/save migration
+							log.info("migration "+m+" will be executed");
+							// exec and save and commit
+							try {
+								executeScript(versionedMigrationsDir, m.getScript());
+								md.save(m, conn);
+								ConnectionUtil.doCommitIfNotAutocommit(conn);
+							}
+							catch(SQLException e) {
+								log.warn("error executing migration: "+e);
+								ConnectionUtil.doRollbackIfNotAutocommit(conn);
+								if(failonerror) {
+									throw e;
+								}
+							}
+						}
+						else {
+							log.info("migration "+m+" would be executed [dry-run is true]");
+						}
+						countExecuted += 1;
+					}
 				}
-				else {
-					//pendingMigs.add(m);
+				/*
+				for(Migration m: pendingMigs) {
 					if(!isDryRun()) {
 						// insert/save migration
 						log.info("migration "+m+" will be executed");
@@ -1116,46 +1337,27 @@ public class SqlMigrate extends BaseExecutor {
 					}
 					countExecuted += 1;
 				}
+				*/
 			}
-			/*
-			for(Migration m: pendingMigs) {
-				if(!isDryRun()) {
-					// insert/save migration
-					log.info("migration "+m+" will be executed");
-					// exec and save and commit
-					try {
-						executeScript(versionedMigrationsDir, m.getScript());
-						md.save(m, conn);
-						ConnectionUtil.doCommitIfNotAutocommit(conn);
-					}
-					catch(SQLException e) {
-						log.warn("error executing migration: "+e);
-						ConnectionUtil.doRollbackIfNotAutocommit(conn);
-						if(failonerror) {
-							throw e;
-						}
-					}
-				}
-				else {
-					log.info("migration "+m+" would be executed [dry-run is true]");
-				}
-				countExecuted += 1;
+			finally {
+				log.info("migrate: migrations... #executed = "+countExecuted +
+						" ; #not-run (already executed) = "+countNotRun +
+						(countSkipped > 0 ? " ; #skipped = "+countSkipped : "") +
+						" [elapsed = "+(System.currentTimeMillis()-initTime)+"ms]");
 			}
-			*/
+			
+			// run repeatable migrations
+			if(repeatableMigrationsDir!=null) {
+				doMigrateRepeatableMigrations(md);
+			}
+
+			ConnectionUtil.doRollbackIfNotAutocommit(conn);
 		}
 		finally {
-			log.info("migrate: migrations... #executed = "+countExecuted +
-					" ; #not-run (already executed) = "+countNotRun +
-					(countSkipped > 0 ? " ; #skipped = "+countSkipped : "") +
-					" [elapsed = "+(System.currentTimeMillis()-initTime)+"ms]");
+			if(lockOwner!=null) {
+				releaseLock(lockOwner);
+			}
 		}
-		
-		// run repeatable migrations
-		if(repeatableMigrationsDir!=null) {
-			doMigrateRepeatableMigrations(md);
-		}
-
-		ConnectionUtil.doRollbackIfNotAutocommit(conn);
 	}
 
 	void doMigrateRepeatableMigrations(MigrationDao md) throws SQLException, FileNotFoundException, IOException {

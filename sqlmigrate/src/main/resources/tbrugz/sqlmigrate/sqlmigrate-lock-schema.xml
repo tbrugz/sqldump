@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<schemaModel>
+    <table>
+        <name>sqlmigrate_lock</name>
+        <columns>
+            <name>id</name>
+            <columnSize>10</columnSize>
+            <nullable>false</nullable>
+            <type>NUMERIC</type>
+        </columns>
+        <columns>
+            <name>locked_at</name>
+            <nullable>true</nullable>
+            <type>TIMESTAMP</type>
+        </columns>
+        <columns>
+            <name>locked_by</name>
+            <columnSize>255</columnSize>
+            <nullable>true</nullable>
+            <type>VARCHAR</type>
+        </columns>
+        <constraints>
+            <name>sqlm_lock_pk</name>
+            <type>PK</type>
+            <uniqueColumns>id</uniqueColumns>
+        </constraints>
+    </table>
+</schemaModel>
