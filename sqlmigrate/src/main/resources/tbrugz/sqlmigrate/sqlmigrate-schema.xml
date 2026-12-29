@@ -23,15 +23,29 @@
             <!-- <pk>false</pk> -->
             <type>NUMERIC</type>
         </columns>
-        <!--
         <columns>
             <name>run_status</name>
-            <columnSize>10</columnSize>
+            <columnSize>20</columnSize>
             <nullable>true</nullable>
-            <pk>false</pk>
             <type>VARCHAR</type>
         </columns>
-        -->
+        <columns>
+            <name>installed_on</name>
+            <nullable>true</nullable>
+            <type>TIMESTAMP</type>
+        </columns>
+        <columns>
+            <name>installed_by</name>
+            <columnSize>100</columnSize>
+            <nullable>true</nullable>
+            <type>VARCHAR</type>
+        </columns>
+        <columns>
+            <name>execution_time</name>
+            <columnSize>10</columnSize>
+            <nullable>true</nullable>
+            <type>NUMERIC</type>
+        </columns>
         <constraints>
             <name>sqlm_pk</name>
             <type>PK</type>

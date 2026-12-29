@@ -1,12 +1,20 @@
 package tbrugz.sqlmigrate;
 
+import java.sql.Timestamp;
 import java.util.Comparator;
 
 public class Migration {
 
+	public static final String STATUS_EXECUTED = "EXECUTED";
+	public static final String STATUS_BASELINED = "BASELINED";
+
 	DotVersion version;
 	String script;
 	Long crc32;
+	Timestamp installedOn;
+	String installedBy;
+	Long executionTime;
+	String runStatus;
 	//executed/run status (executed/not executed);
 	//Boolean hasRun; //needed? if migration is present, it has run...
 	//(script) sync status (avaiable/not avaiable/checksum mismatch) [NOT NEEDED IN DATABASE] ;	
@@ -14,9 +22,18 @@ public class Migration {
 	//Boolean checksumMatched;
 	
 	public Migration(String version, String script, Long crc32) {
+		this(version, script, crc32, null, null, null, null);
+	}
+
+	public Migration(String version, String script, Long crc32,
+			Timestamp installedOn, String installedBy, Long executionTime, String runStatus) {
 		this.version = (version==null) ? null : DotVersion.getDotVersion(version);
 		this.script = script;
 		this.crc32 = crc32;
+		this.installedOn = installedOn;
+		this.installedBy = installedBy;
+		this.executionTime = executionTime;
+		this.runStatus = runStatus;
 	}
 	
 	public DotVersion getVersion() {
@@ -30,6 +47,29 @@ public class Migration {
 	public Long getCrc32() {
 		return crc32;
 	}
+
+	public Timestamp getInstalledOn() {
+		return installedOn;
+	}
+
+	public String getInstalledBy() {
+		return installedBy;
+	}
+
+	public Long getExecutionTime() {
+		return executionTime;
+	}
+
+	public String getRunStatus() {
+		return runStatus;
+	}
+
+	public void setAuditInfo(Timestamp installedOn, String installedBy, Long executionTime, String runStatus) {
+		this.installedOn = installedOn;
+		this.installedBy = installedBy;
+		this.executionTime = executionTime;
+		this.runStatus = runStatus;
+	}
 	
 	public String getChecksumString() {
 		if(crc32==null) { return "#null#"; } //XXX return "#null#" ??
@@ -39,7 +79,16 @@ public class Migration {
 	@Override
 	public String toString() {
 		//return "Migration[v="+version+";s="+script+"]";
-		return "Migration[v="+version+";s="+script+";cs="+crc32+"]";
+		StringBuilder sb = new StringBuilder();
+		sb.append("Migration[v=").append(version)
+			.append(";s=").append(script)
+			.append(";cs=").append(crc32);
+		if(runStatus!=null) { sb.append(";st=").append(runStatus); }
+		if(installedBy!=null) { sb.append(";by=").append(installedBy); }
+		if(installedOn!=null) { sb.append(";on=").append(installedOn); }
+		if(executionTime!=null) { sb.append(";ms=").append(executionTime); }
+		sb.append("]");
+		return sb.toString();
 	}
 	
 	public boolean matchesChecksum(Migration other) {

@@ -7,6 +7,7 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -57,6 +58,7 @@ public class SqlMigrate extends BaseExecutor {
 	public static final String PROP_USE_LOCK = PRODUCT_NAME + "." + "use-lock";
 	public static final String PROP_LOCK_TABLE = PRODUCT_NAME + "." + "lock-table";
 	public static final String PROP_LOCK_WAIT_SECONDS = PRODUCT_NAME + "." + "lock-wait-seconds";
+	public static final String PROP_INSTALLED_BY = PRODUCT_NAME + "." + "installed-by";
 	public static final String PROP_CHARSET = PRODUCT_NAME + "." + "scripts-charset";
 
 	static final String DEFAULT_MIGRATION_TABLE = "SQLMIGRATE_HISTORY"; //"sqlmigrate_history"; //"sqlm_changelog";
@@ -117,6 +119,7 @@ public class SqlMigrate extends BaseExecutor {
 	static final boolean DEFAULT_USE_LOCK = false;
 	static final int DEFAULT_LOCK_WAIT_SECONDS = 0;
 	static final long LOCK_POLL_INTERVAL_MS = 250L;
+	static final int MAX_INSTALLED_BY_LEN = 100;
 	
 	// common properties
 	MigrateAction action = null;
@@ -148,6 +151,10 @@ public class SqlMigrate extends BaseExecutor {
 	boolean useLock = DEFAULT_USE_LOCK;
 	String lockTable = DEFAULT_LOCK_TABLE;
 	int lockWaitSeconds = DEFAULT_LOCK_WAIT_SECONDS;
+
+	// audit properties
+	String installedBy = null;
+	boolean installedBySet = false;
 
 	@Override
 	public Log getLogger() {
@@ -243,6 +250,12 @@ public class SqlMigrate extends BaseExecutor {
 			}
 			lockWaitSeconds = lockWaitSecProp;
 		}
+		String installedByProp = papp.getProperty(PROP_INSTALLED_BY);
+		if(installedByProp!=null) {
+			installedBySet = true;
+			String trimmed = installedByProp.trim();
+			installedBy = trimmed.isEmpty() ? null : trimmed;
+		}
 		charset = papp.getProperty(PROP_CHARSET, DataDumpUtils.CHARSET_UTF8);
 	}
 	
@@ -308,6 +321,35 @@ public class SqlMigrate extends BaseExecutor {
 	
 	String qualifiedTableName(String table) {
 		return (migrationsSchemaName!=null?migrationsSchemaName+".":"") + table;
+	}
+
+	String resolveInstalledBy() {
+		String user;
+		if(installedBySet) {
+			user = installedBy;
+		}
+		else {
+			user = null;
+			try {
+				String dbUser = conn.getMetaData().getUserName();
+				if(dbUser!=null && !dbUser.trim().isEmpty()) {
+					user = dbUser.trim();
+				}
+			}
+			catch(SQLException e) {
+				log.debug("could not resolve DB user name: "+e);
+			}
+			if(user==null) {
+				String osUser = System.getProperty("user.name");
+				if(osUser!=null && !osUser.trim().isEmpty()) {
+					user = osUser.trim();
+				}
+			}
+		}
+		if(user!=null && user.length() > MAX_INSTALLED_BY_LEN) {
+			user = user.substring(0, MAX_INSTALLED_BY_LEN);
+		}
+		return user;
 	}
 
 	static String createLockOwner() {
@@ -464,6 +506,8 @@ public class SqlMigrate extends BaseExecutor {
 		useLock = DEFAULT_USE_LOCK;
 		lockTable = DEFAULT_LOCK_TABLE;
 		lockWaitSeconds = DEFAULT_LOCK_WAIT_SECONDS;
+		installedBy = null;
+		installedBySet = false;
 	}
 	
 	void doSetupBaseline() throws SQLException, FileNotFoundException, IOException {
@@ -497,6 +541,7 @@ public class SqlMigrate extends BaseExecutor {
 		}
 		
 		Set<DotVersion> vdb = MigrationIO.getVersionSet(mds);
+		String auditUser = resolveInstalledBy();
 		long countSaves = 0, countRemoves = 0, countUnchanged = 0, countIgnored = 0;
 		// add or remove migrations to migrations table based on filesystem migrations & informed baseline
 		for(Migration m: mios) {
@@ -526,6 +571,7 @@ public class SqlMigrate extends BaseExecutor {
 			else {
 				if(!isDryRun()) {
 					// insert/save migration
+					m.setAuditInfo(new Timestamp(System.currentTimeMillis()), auditUser, 0L, Migration.STATUS_BASELINED);
 					log.info("migration "+m+" will be inserted");
 					md.save(m, conn);
 				}
@@ -627,9 +673,11 @@ public class SqlMigrate extends BaseExecutor {
 			Set<String> pendingMigs = MigrationIO.diffSets(sio, sdb);
 			if(pendingMigs.size()>0) {
 				log.info(pendingMigs.size()+" pending repeatable migrations: "+pendingMigs);
+				String auditUser = resolveInstalledBy();
 				for(String script: pendingMigs) {
 					Migration m = MigrationIO.getMigrationsFromScript(umfs, script).get(0);
 					if(!isDryRun()) {
+						m.setAuditInfo(new Timestamp(System.currentTimeMillis()), auditUser, 0L, Migration.STATUS_BASELINED);
 						log.info("saving repeatable migration "+m);
 						md.save(m, conn);
 					}
@@ -1271,6 +1319,7 @@ public class SqlMigrate extends BaseExecutor {
 			*/
 
 			long countExecuted = 0, countNotRun = 0, countSkipped = 0;
+			String auditUser = resolveInstalledBy();
 			try {
 				//List<Migration> pendingMigs = new ArrayList<>();
 				for(Migration m: mios) {
@@ -1295,7 +1344,10 @@ public class SqlMigrate extends BaseExecutor {
 							log.info("migration "+m+" will be executed");
 							// exec and save and commit
 							try {
+								long scriptStart = System.currentTimeMillis();
 								executeScript(versionedMigrationsDir, m.getScript());
+								long scriptElapsed = System.currentTimeMillis() - scriptStart;
+								m.setAuditInfo(new Timestamp(System.currentTimeMillis()), auditUser, scriptElapsed, Migration.STATUS_EXECUTED);
 								md.save(m, conn);
 								ConnectionUtil.doCommitIfNotAutocommit(conn);
 							}
@@ -1401,6 +1453,7 @@ public class SqlMigrate extends BaseExecutor {
 		allPendingMigs.addAll(pendingMigs);
 		allPendingMigs.addAll(unmatchedChecksumMigs);
 		long countExecutedNew = 0, countExecutedUpdated = 0;
+		String auditUser = resolveInstalledBy();
 		try {
 			for(String s: allPendingMigs) {
 				List<Migration> mdbl = MigrationIO.getMigrationsFromScript(umd, s);
@@ -1417,13 +1470,16 @@ public class SqlMigrate extends BaseExecutor {
 					log.info( (mdb==null?"new ":"updated ") + "repeatable migration "+mfs+" will be executed");
 					// exec and save and commit
 					try {
+						long scriptStart = System.currentTimeMillis();
 						executeScript(repeatableMigrationsDir, mfs.getScript());
+						long scriptElapsed = System.currentTimeMillis() - scriptStart;
+						mfs.setAuditInfo(new Timestamp(System.currentTimeMillis()), auditUser, scriptElapsed, Migration.STATUS_EXECUTED);
 						if(mdb==null) {
 							md.save(mfs, conn);
 							countExecutedNew++;
 						}
 						else {
-							md.updateChecksumByScript(mdb, mfs.getCrc32(), conn);
+							md.updateRepeatableExecution(mfs, conn);
 							countExecutedUpdated++;
 						}
 						ConnectionUtil.doCommitIfNotAutocommit(conn);
