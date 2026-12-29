@@ -18,7 +18,14 @@ public class MigrationIO {
 
 	static final Log log = LogFactory.getLog(MigrationIO.class);
 
+	public static final String UNDO_SUFFIX_SQL = ".down.sql";
+	public static final String UNDO_SUFFIX_PROPERTIES = ".down.properties";
+
 	private MigrationIO() {}
+
+	public static boolean isUndoScript(String filename) {
+		return filename != null && (filename.endsWith(UNDO_SUFFIX_SQL) || filename.endsWith(UNDO_SUFFIX_PROPERTIES));
+	}
 
 	// sorts alphanumerically, not by dotted version...
 	/*public static String[] listFilesSorted(File dir) {
@@ -28,6 +35,14 @@ public class MigrationIO {
 	}*/
 	
 	public static List<Migration> listMigrations(File dir, boolean splitVersion, boolean getChecksum) throws FileNotFoundException, IOException {
+		return listMigrations(dir, splitVersion, getChecksum, false);
+	}
+
+	public static List<Migration> listUndoMigrations(File dir, boolean getChecksum) throws FileNotFoundException, IOException {
+		return listMigrations(dir, true, getChecksum, true);
+	}
+
+	static List<Migration> listMigrations(File dir, boolean splitVersion, boolean getChecksum, boolean undoOnly) throws FileNotFoundException, IOException {
 		List<Migration> migs = new ArrayList<>();
 		//String[] files = listFilesSorted(dir);
 		if(!dir.isDirectory()) {
@@ -49,7 +64,30 @@ public class MigrationIO {
 			else if(f.startsWith(".") || f.startsWith("_")) {
 				log.debug("ignored (special/hidden) file: "+f);
 			}
+			else if(undoOnly) {
+				if(!isUndoScript(f)) {
+					log.debug("ignored non-undo file: "+f);
+					continue;
+				}
+				Long checksum = getChecksum ? ChecksumUtils.getChecksumCRC32(file) : null;
+				int idx = f.indexOf('_');
+				if(idx > 0) {
+					String strVersion = f.substring(0, idx);
+					if(!DotVersion.isValidVersion(strVersion)) {
+						log.info("ignored undo file (invalid version: ["+strVersion+"]): "+f);
+						continue;
+					}
+					migs.add(new Migration(strVersion, f, checksum));
+				}
+				else {
+					log.info("ignored undo file (no version): "+f);
+				}
+			}
 			else if(f.endsWith(".sql") || f.endsWith(".properties")) {
+				if(splitVersion && isUndoScript(f)) {
+					log.debug("ignored undo script: "+f);
+					continue;
+				}
 				// '.sql' - sql script
 				// '.properties' - import (csv, xls, ...)
 				//XXX: .diff.xml, .diff.json

@@ -9,6 +9,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -76,6 +77,7 @@ public class SqlMigrate extends BaseExecutor {
 		MIGRATE,
 		VALIDATE,
 		REPAIR,
+		UNDO,
 		;
 
 		//static final String SETUP_PLUS_MIGRATE = "setup+migrate";
@@ -292,6 +294,9 @@ public class SqlMigrate extends BaseExecutor {
 				break;
 			case REPAIR:
 				doRepair();
+				break;
+			case UNDO:
+				doUndo();
 				break;
 			default:
 				break;
@@ -815,6 +820,21 @@ public class SqlMigrate extends BaseExecutor {
 				log.warn("validation warning: "+err);
 			}
 		}
+
+		// check undo (down) scripts
+		List<Migration> mUndos = MigrationIO.listUndoMigrations(new File(versionedMigrationsDir), false);
+		if(!mUndos.isEmpty()) {
+			if(MigrationIO.hasDuplicatedVersions(mUndos)) {
+				Set<DotVersion> uDups = MigrationIO.getDuplicatedVersions(mUndos);
+				log.warn("undo (down) scripts have duplicates [#"+uDups.size()+"]: "+uDups);
+			}
+			Set<DotVersion> orphanDowns = findOrphanUndoVersions(mios, mUndos);
+			if(!orphanDowns.isEmpty()) {
+				log.warn(orphanDowns.size()+" undo (down) script(s) have no corresponding forward (up) migration: "+orphanDowns);
+			}
+			Set<DotVersion> undoableApplied = MigrationIO.intersectSets(vdb, MigrationIO.getVersionSet(mUndos));
+			log.info(undoableApplied.size()+" of "+vdb.size()+" applied versioned migration(s) have undo scripts: "+undoableApplied);
+		}
 		
 		// show repeatable migrations
 		if(repeatableMigrationsDir!=null) {
@@ -868,7 +888,20 @@ public class SqlMigrate extends BaseExecutor {
 			}
 		}
 
-		// 3. check repeatable migrations (missing from FS)
+		// 3. check undo (down) scripts (duplicates & orphan down-scripts without matching up-script)
+		List<Migration> mUndos = MigrationIO.listUndoMigrations(new File(versionedMigrationsDir), false);
+		if(!mUndos.isEmpty()) {
+			if(MigrationIO.hasDuplicatedVersions(mUndos)) {
+				Set<DotVersion> uDups = MigrationIO.getDuplicatedVersions(mUndos);
+				errors.add("duplicated undo (down) migration versions found "+uDups);
+			}
+			Set<DotVersion> orphanDowns = findOrphanUndoVersions(mios, mUndos);
+			if(!orphanDowns.isEmpty()) {
+				errors.add(orphanDowns.size()+" undo (down) script(s) with no corresponding forward (up) migration "+orphanDowns);
+			}
+		}
+
+		// 4. check repeatable migrations (missing from FS)
 		if(repeatableMigrationsDir!=null) {
 			List<Migration> umd = md.listUnversionedMigrations(conn);
 			log.info("grabbing fs repeatable migrations from: "+repeatableMigrationsDir);
@@ -1146,6 +1179,174 @@ public class SqlMigrate extends BaseExecutor {
 			}
 		}
 		return outOfOrder;
+	}
+
+	static Set<DotVersion> findOrphanUndoVersions(List<Migration> upMigs, List<Migration> downMigs) {
+		Set<DotVersion> vUp = MigrationIO.getVersionSet(upMigs);
+		Set<DotVersion> vDown = MigrationIO.getVersionSet(downMigs);
+		return MigrationIO.diffSets(vDown, vUp);
+	}
+
+	/*
+	 * undo: revert applied versioned migrations in descending order using matching '.down.<ext>' scripts
+	 * safe default: reverts only the 1 latest applied versioned migration unless target-version or max-migrations is set
+	 * dry-run: only shows which migrations would be undone
+	 */
+	public void doUndo() throws SQLException, FileNotFoundException, IOException {
+		log.info(">> undo"+dryRunRemark());
+		long initTime = System.currentTimeMillis();
+		if(abortIfBaselineProperties("undo")) {
+			return;
+		}
+		if(conn.getAutoCommit()) {
+			log.warn("autocommit is enabled. not recommended for undo action");
+		}
+		DotVersion lowerTarget = null;
+		if(targetVersion!=null) {
+			lowerTarget = DotVersion.getDotVersion(targetVersion);
+			log.info("target-version = "+lowerTarget);
+		}
+		Integer effectiveMax = maxMigrations;
+		if(effectiveMax!=null) {
+			log.info("max-migrations = "+effectiveMax);
+		}
+		else if(lowerTarget==null) {
+			effectiveMax = 1;
+			log.info("max-migrations = 1 (default for undo)");
+		}
+
+		// check migration table schema
+		SchemaDiff diff = SchemaUtils.diffModel(conn, migrationsSchemaName, migrationsTable);
+		if(diff.getDiffListSize()>0) {
+			String message = "migration table '"+qualifiedTableName(migrationsTable)+"' needs changes [diff: "+diff+"]. can't proceed";
+			log.error(message);
+			if(failonerror) {
+				throw new IllegalStateException(message);
+			}
+			return;
+		}
+
+		String lockOwner = null;
+		if(useLock && !isDryRun()) {
+			lockOwner = acquireLock();
+			if(lockOwner==null) {
+				return;
+			}
+		}
+
+		try {
+			MigrationDao md = new MigrationDao(migrationsSchemaName, migrationsTable);
+			List<Migration> mds = md.listVersionedMigrations(conn);
+			MigrationIO.sortMigrationsByVersion(mds);
+
+			log.info("grabbing fs migrations from: "+versionedMigrationsDir);
+			File migDir = new File(versionedMigrationsDir);
+			List<Migration> mios = MigrationIO.listMigrations(migDir, true, false);
+			List<Migration> mUndos = MigrationIO.listUndoMigrations(migDir, false);
+
+			boolean hasDbDuplicates = MigrationIO.hasDuplicatedVersions(mds);
+			boolean hasFsDuplicates = MigrationIO.hasDuplicatedVersions(mios);
+			boolean hasUndoDuplicates = MigrationIO.hasDuplicatedVersions(mUndos);
+			if(hasDbDuplicates || hasFsDuplicates || hasUndoDuplicates) {
+				String message = "duplicated migration versions found "+
+						"[hasDbDuplicates="+hasDbDuplicates+";hasFsDuplicates="+hasFsDuplicates+
+						";hasUndoDuplicates="+hasUndoDuplicates+"]. can't proceed";
+				log.error(message);
+				if(failonerror) {
+					throw new IllegalStateException(message);
+				}
+				return;
+			}
+
+			Set<DotVersion> orphanDowns = findOrphanUndoVersions(mios, mUndos);
+			if(!orphanDowns.isEmpty()) {
+				String message = orphanDowns.size()+" undo (down) script(s) have no corresponding forward (up) migration "+
+						orphanDowns+". can't proceed";
+				log.error(message);
+				if(failonerror) {
+					throw new IllegalStateException(message);
+				}
+				return;
+			}
+
+			// select migrations to undo in descending version order
+			List<Migration> mdsDesc = new ArrayList<>(mds);
+			Collections.reverse(mdsDesc);
+			List<Migration> toUndo = new ArrayList<>();
+			for(Migration mdb: mdsDesc) {
+				if(lowerTarget!=null && mdb.getVersion().compareTo(lowerTarget) <= 0) {
+					break;
+				}
+				if(effectiveMax!=null && toUndo.size() >= effectiveMax) {
+					break;
+				}
+				toUndo.add(mdb);
+			}
+
+			if(toUndo.isEmpty()) {
+				log.info("undo: no migrations to undo");
+				ConnectionUtil.doRollbackIfNotAutocommit(conn);
+				return;
+			}
+
+			// pre-flight check: verify every selected version has a matching undo script
+			List<DotVersion> missingUndos = new ArrayList<>();
+			for(Migration mdb: toUndo) {
+				if(MigrationIO.getMigrationsFromVersion(mUndos, mdb.getVersion()).isEmpty()) {
+					missingUndos.add(mdb.getVersion());
+				}
+			}
+			if(!missingUndos.isEmpty()) {
+				String message = missingUndos.size()+" migration(s) to undo have no corresponding undo (down) script "+
+						missingUndos+". can't proceed";
+				log.error(message);
+				if(failonerror) {
+					throw new IllegalStateException(message);
+				}
+				return;
+			}
+
+			long countUndone = 0;
+			try {
+				for(Migration mdb: toUndo) {
+					Migration undoMig = MigrationIO.getMigrationsFromVersion(mUndos, mdb.getVersion()).get(0);
+					if(Migration.STATUS_BASELINED.equals(mdb.getRunStatus())) {
+						log.warn("undoing baselined migration "+mdb);
+					}
+					if(!isDryRun()) {
+						log.info("undoing migration "+mdb+" using script '"+undoMig.getScript()+"'");
+						try {
+							executeScript(versionedMigrationsDir, undoMig.getScript());
+							md.removeByVersion(mdb, conn);
+							ConnectionUtil.doCommitIfNotAutocommit(conn);
+							countUndone++;
+						}
+						catch(SQLException e) {
+							log.warn("error executing undo script '"+undoMig.getScript()+"': "+e);
+							ConnectionUtil.doRollbackIfNotAutocommit(conn);
+							if(failonerror) {
+								throw e;
+							}
+						}
+					}
+					else {
+						log.info("would undo migration "+mdb+" using script '"+undoMig.getScript()+"' [dry-run is true]");
+						countUndone++;
+					}
+				}
+			}
+			finally {
+				log.info("undo: migrations... #undone = "+countUndone +
+						" [elapsed = "+(System.currentTimeMillis()-initTime)+"ms]");
+			}
+
+			ConnectionUtil.doRollbackIfNotAutocommit(conn);
+		}
+		finally {
+			if(lockOwner!=null) {
+				releaseLock(lockOwner);
+			}
+		}
 	}
 	
 	void doStatus4RepeatableMigrations(MigrationDao md) throws SQLException, FileNotFoundException, IOException {
