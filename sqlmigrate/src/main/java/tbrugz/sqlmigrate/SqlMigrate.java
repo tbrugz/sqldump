@@ -764,25 +764,10 @@ public class SqlMigrate extends BaseExecutor {
 			return;
 		}
 		else {
-			log.info("migration table '"+(migrationsSchemaName!=null?migrationsSchemaName+".":"")+
-					migrationsTable+"' is up-to-date");
+			log.info("migration table '"+qualifiedTableName(migrationsTable)+"' is up-to-date");
 		}
 		if(useLock) {
-			SchemaDiff lockDiff = SchemaUtils.diffLockModel(conn, migrationsSchemaName, lockTable);
-			if(lockDiff.getDiffListSize()>0) {
-				log.info("lock table '"+qualifiedTableName(lockTable)+"' needs changes [diff: "+lockDiff+"]");
-				log.info("lock table changes: "+lockDiff.getChildren());
-			}
-			else {
-				MigrationLockDao lockDao = new MigrationLockDao(migrationsSchemaName, lockTable);
-				MigrationLockDao.LockInfo info = lockDao.getLockInfo(conn);
-				if(info!=null) {
-					log.warn("lock table '"+qualifiedTableName(lockTable)+"' is currently LOCKED ["+info+"]");
-				}
-				else {
-					log.info("lock table '"+qualifiedTableName(lockTable)+"' is up-to-date and unlocked");
-				}
-			}
+			checkLockTable(null, true);
 		}
 		
 		// show migrations
@@ -832,12 +817,6 @@ public class SqlMigrate extends BaseExecutor {
 		Set<DotVersion> vdb = MigrationIO.getVersionSet(mds);
 		Set<DotVersion> vio = MigrationIO.getVersionSet(mios);
 
-		// show executed migrations with no filesystem correspondence
-		Set<DotVersion> vdb0 = MigrationIO.diffSets(vdb, vio);
-		if(vdb0.size()>0) {
-			log.warn(vdb0.size()+" executed migrations with no filesystem correspondence ["+vdb0+"]");
-		}
-		
 		// show pending migrations
 		Set<DotVersion> vio0 = MigrationIO.diffSets(vio, vdb);
 		if(vio0.size()>0) {
@@ -850,22 +829,16 @@ public class SqlMigrate extends BaseExecutor {
 		Set<DotVersion> intersect = MigrationIO.intersectSets(vio, vdb);
 		if(intersect.size()>0) {
 			log.info(intersect.size()+" migrations already executed: "+intersect);
-			List<String> appliedErrors = checkAppliedVersionedMigrations(mds, mios, intersect);
-			for(String err: appliedErrors) {
-				log.warn("validation warning: "+err);
-			}
+		}
+		for(String err: validateVersionedMigrations(mds, mios)) {
+			log.warn("validation warning: "+err);
 		}
 
 		// check undo (down) scripts
 		List<Migration> mUndos = listFsUndoMigrations(false);
 		if(!mUndos.isEmpty()) {
-			if(MigrationIO.hasDuplicatedVersions(mUndos)) {
-				Set<DotVersion> uDups = MigrationIO.getDuplicatedVersions(mUndos);
-				log.warn("undo (down) scripts have duplicates [#"+uDups.size()+"]: "+uDups);
-			}
-			Set<DotVersion> orphanDowns = findOrphanUndoVersions(mios, mUndos);
-			if(!orphanDowns.isEmpty()) {
-				log.warn(orphanDowns.size()+" undo (down) script(s) have no corresponding forward (up) migration: "+orphanDowns);
+			for(String err: checkUndoMigrations(mios, mUndos)) {
+				log.warn(err);
 			}
 			Set<DotVersion> undoableApplied = MigrationIO.intersectSets(vdb, MigrationIO.getVersionSet(mUndos));
 			log.info(undoableApplied.size()+" of "+vdb.size()+" applied versioned migration(s) have undo scripts: "+undoableApplied);
@@ -880,21 +853,24 @@ public class SqlMigrate extends BaseExecutor {
 	}
 
 	/*
-	 * validate: verify migration table schema, no duplicate versions, no missing/renamed/modified applied migrations
+	 * validate: verify migration table schema (and lock table schema when use-lock=true), no duplicate versions/scripts,
+	 * no missing/renamed/modified applied migrations, no orphan down-scripts
 	 * does not perform any change in database (dry-run has no effect)
 	 */
 	public void doValidate() throws SQLException, FileNotFoundException, IOException {
 		log.info(">> validate action");
 		List<String> errors = new ArrayList<>();
 
-		// 1. check migration table schema
+		// 1. check migration table schema (and lock table schema when use-lock=true)
 		SchemaDiff diff = SchemaUtils.diffModel(conn, migrationsSchemaName, migrationsTable);
 		if(diff.getDiffListSize()>0) {
-			String msg = "migration table '"+(migrationsSchemaName!=null?migrationsSchemaName+".":"")+
-					migrationsTable+"' needs changes [diff: "+diff+"]";
+			String msg = "migration table '"+qualifiedTableName(migrationsTable)+"' needs changes [diff: "+diff+"]";
 			errors.add(msg);
 			handleValidationErrors(errors);
 			return;
+		}
+		if(useLock) {
+			checkLockTable(errors, false);
 		}
 
 		// 2. load versioned migrations from DB & FS
@@ -924,34 +900,69 @@ public class SqlMigrate extends BaseExecutor {
 
 		// 3. check undo (down) scripts (duplicates & orphan down-scripts without matching up-script)
 		List<Migration> mUndos = listFsUndoMigrations(false);
-		if(!mUndos.isEmpty()) {
-			if(MigrationIO.hasDuplicatedVersions(mUndos)) {
-				Set<DotVersion> uDups = MigrationIO.getDuplicatedVersions(mUndos);
-				errors.add("duplicated undo (down) migration versions found "+uDups);
-			}
-			Set<DotVersion> orphanDowns = findOrphanUndoVersions(mios, mUndos);
-			if(!orphanDowns.isEmpty()) {
-				errors.add(orphanDowns.size()+" undo (down) script(s) with no corresponding forward (up) migration "+orphanDowns);
-			}
-		}
+		errors.addAll(checkUndoMigrations(mios, mUndos));
 
 		// 4. check repeatable migrations (duplicates & missing from FS)
 		if(repeatableMigrationsDirs!=null) {
 			List<Migration> umd = md.listUnversionedMigrations(conn);
 			List<Migration> umfs = listFsRepeatableMigrations(true);
-			if(MigrationIO.hasDuplicatedScripts(umfs)) {
-				errors.add("duplicated repeatable migration scripts found "+MigrationIO.getDuplicatedScripts(umfs));
-			}
-			Set<String> sdb = MigrationIO.getScriptSet(umd);
-			Set<String> sio = MigrationIO.getScriptSet(umfs);
-			Set<String> missingRep = MigrationIO.diffSets(sdb, sio);
-			if(missingRep.size()>0) {
-				errors.add(missingRep.size()+" executed repeatable migrations with no filesystem correspondence "+missingRep);
-			}
+			errors.addAll(checkRepeatableMigrations(umd, umfs));
 		}
 
 		ConnectionUtil.doRollbackIfNotAutocommit(conn);
 		handleValidationErrors(errors);
+	}
+
+	void checkLockTable(List<String> errors, boolean logDetails) throws SQLException {
+		SchemaDiff lockDiff = SchemaUtils.diffLockModel(conn, migrationsSchemaName, lockTable);
+		if(lockDiff.getDiffListSize()>0) {
+			String msg = "lock table '"+qualifiedTableName(lockTable)+"' needs changes [diff: "+lockDiff+"]";
+			if(errors!=null) {
+				errors.add(msg);
+			}
+			else {
+				log.info(msg);
+				log.info("lock table changes: "+lockDiff.getChildren());
+			}
+		}
+		else {
+			MigrationLockDao lockDao = new MigrationLockDao(migrationsSchemaName, lockTable);
+			MigrationLockDao.LockInfo info = lockDao.getLockInfo(conn);
+			if(info!=null) {
+				log.warn("lock table '"+qualifiedTableName(lockTable)+"' is currently LOCKED ["+info+"]");
+			}
+			else if(logDetails) {
+				log.info("lock table '"+qualifiedTableName(lockTable)+"' is up-to-date and unlocked");
+			}
+		}
+	}
+
+	static List<String> checkUndoMigrations(List<Migration> mios, List<Migration> mUndos) {
+		List<String> issues = new ArrayList<>();
+		if(mUndos.isEmpty()) { return issues; }
+		if(MigrationIO.hasDuplicatedVersions(mUndos)) {
+			Set<DotVersion> uDups = MigrationIO.getDuplicatedVersions(mUndos);
+			issues.add("duplicated undo (down) migration versions found "+uDups);
+		}
+		Set<DotVersion> orphanDowns = findOrphanUndoVersions(mios, mUndos);
+		if(!orphanDowns.isEmpty()) {
+			issues.add(orphanDowns.size()+" undo (down) script(s) with no corresponding forward (up) migration "+orphanDowns);
+		}
+		return issues;
+	}
+
+	static List<String> checkRepeatableMigrations(List<Migration> umd, List<Migration> umfs) {
+		List<String> issues = new ArrayList<>();
+		if(MigrationIO.hasDuplicatedScripts(umfs)) {
+			issues.add("duplicated repeatable migration scripts found "+MigrationIO.getDuplicatedScripts(umfs));
+		}
+		Set<String> sdb = MigrationIO.getScriptSet(umd);
+		Set<String> sio = MigrationIO.getScriptSet(umfs);
+		Set<String> missingRep = MigrationIO.diffSets(sdb, sio);
+		if(missingRep.size()>0) {
+			issues.add(missingRep.size()+" executed repeatable migrations with no filesystem correspondence "+missingRep);
+		}
+		return issues;
 	}
 
 	/*
@@ -1407,19 +1418,14 @@ public class SqlMigrate extends BaseExecutor {
 			}
 		}
 		//XXX: check for duplicates... hasDuplicates?
+		for(String err: checkRepeatableMigrations(umd, umfs)) {
+			log.warn(err);
+		}
 		if(MigrationIO.hasDuplicatedScripts(umfs)) {
-			Set<String> dups = MigrationIO.getDuplicatedScripts(umfs);
-			log.warn("filesystem repeatable migrations have duplicates [#"+dups.size()+"]: "+dups);
 			return;
 		}
 		Set<String> sdb = MigrationIO.getScriptSet(umd);
 		Set<String> sio = MigrationIO.getScriptSet(umfs);
-
-		// show executed repeatable migrations with no filesystem correspondence
-		Set<String> vdb0 = MigrationIO.diffSets(sdb, sio);
-		if(vdb0.size()>0) {
-			log.warn(vdb0.size()+" executed repeatable migrations with no filesystem correspondence ["+vdb0+"]");
-		}
 		
 		// show pending migrations
 		Set<String> pendingMigs = MigrationIO.diffSets(sio, sdb);

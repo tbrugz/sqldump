@@ -1480,8 +1480,9 @@ public class SqlMigrateTest {
 
 			new SqlMigrate().doMain(repairArgs, noFailProp, null);
 
-			// 3. status succeeds while lock is held
+			// 3. status & validate succeed while lock is held (validate warns if locked, does not fail)
 			new SqlMigrate().doMain(statusArgs, baseProp, null);
+			new SqlMigrate().doMain(validateArgs, baseProp, null);
 
 			// 4. migrate with lock-wait-seconds=5 waits until background thread releases lock
 			Thread releaser = new Thread(() -> {
@@ -1568,6 +1569,25 @@ public class SqlMigrateTest {
 			"sqlmigrate.dburl=" + jdbcUrlNoLockTbl,
 			"sqlmigrate.migrations-dir=" + migDir.getAbsolutePath(),
 			"sqlmigrate.use-lock=true"
+		}), null);
+
+		// validate with use-lock=true when lock table is missing fails with failonerror=true, returns with failonerror=false
+		try {
+			new SqlMigrate().doMain(validateArgs, TestUtil.createProperties(new String[] {
+				"sqlmigrate.dburl=" + jdbcUrlNoLockTbl,
+				"sqlmigrate.migrations-dir=" + migDir.getAbsolutePath(),
+				"sqlmigrate.use-lock=true"
+			}), null);
+			Assert.fail("Expected IllegalStateException in validate when lock table is missing");
+		}
+		catch(IllegalStateException expected) {
+			// expected
+		}
+		new SqlMigrate().doMain(validateArgs, TestUtil.createProperties(new String[] {
+			"sqlmigrate.dburl=" + jdbcUrlNoLockTbl,
+			"sqlmigrate.migrations-dir=" + migDir.getAbsolutePath(),
+			"sqlmigrate.use-lock=true",
+			"sqlmigrate.failonerror=false"
 		}), null);
 
 		// 7. negative lock-wait-seconds throws IllegalArgumentException
