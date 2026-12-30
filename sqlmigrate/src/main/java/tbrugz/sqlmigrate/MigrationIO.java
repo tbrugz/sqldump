@@ -3,7 +3,9 @@ package tbrugz.sqlmigrate;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -35,21 +37,60 @@ public class MigrationIO {
 	}*/
 	
 	public static List<Migration> listMigrations(File dir, boolean splitVersion, boolean getChecksum) throws FileNotFoundException, IOException {
-		return listMigrations(dir, splitVersion, getChecksum, false);
+		return listMigrations(Collections.singletonList(dir), splitVersion, getChecksum, false);
+	}
+
+	public static List<Migration> listMigrations(File dir, boolean splitVersion, boolean getChecksum, boolean recursive) throws FileNotFoundException, IOException {
+		return listMigrations(Collections.singletonList(dir), splitVersion, getChecksum, recursive);
+	}
+
+	public static List<Migration> listMigrations(List<File> dirs, boolean splitVersion, boolean getChecksum, boolean recursive) throws FileNotFoundException, IOException {
+		return listMigrationsInternal(dirs, splitVersion, getChecksum, recursive, false);
 	}
 
 	public static List<Migration> listUndoMigrations(File dir, boolean getChecksum) throws FileNotFoundException, IOException {
-		return listMigrations(dir, true, getChecksum, true);
+		return listUndoMigrations(Collections.singletonList(dir), getChecksum, false);
 	}
 
-	static List<Migration> listMigrations(File dir, boolean splitVersion, boolean getChecksum, boolean undoOnly) throws FileNotFoundException, IOException {
-		List<Migration> migs = new ArrayList<>();
-		//String[] files = listFilesSorted(dir);
-		if(!dir.isDirectory()) {
-			String message = "path '"+dir+"' is not a directory";
-			log.error(message);
-			throw new IllegalArgumentException(message);
+	public static List<Migration> listUndoMigrations(File dir, boolean getChecksum, boolean recursive) throws FileNotFoundException, IOException {
+		return listUndoMigrations(Collections.singletonList(dir), getChecksum, recursive);
+	}
+
+	public static List<Migration> listUndoMigrations(List<File> dirs, boolean getChecksum, boolean recursive) throws FileNotFoundException, IOException {
+		return listMigrationsInternal(dirs, true, getChecksum, recursive, true);
+	}
+
+	static Path resolveDirPath(File dir) {
+		try {
+			return dir.toPath().toRealPath();
 		}
+		catch(IOException e) {
+			return dir.toPath().toAbsolutePath().normalize();
+		}
+	}
+
+	static List<Migration> listMigrationsInternal(List<File> dirs, boolean splitVersion, boolean getChecksum, boolean recursive, boolean undoOnly) throws FileNotFoundException, IOException {
+		List<Migration> migs = new ArrayList<>();
+		Set<Path> visitedDirs = new HashSet<>();
+		for(File dir: dirs) {
+			if(!dir.isDirectory()) {
+				String message = "path '"+dir+"' is not a directory";
+				log.error(message);
+				throw new IllegalArgumentException(message);
+			}
+			scanDirectory(dir, splitVersion, getChecksum, recursive, undoOnly, visitedDirs, migs);
+		}
+		return migs;
+	}
+
+	static void scanDirectory(File dir, boolean splitVersion, boolean getChecksum, boolean recursive, boolean undoOnly,
+			Set<Path> visitedDirs, List<Migration> migs) throws IOException {
+		Path dirPath = resolveDirPath(dir);
+		if(!visitedDirs.add(dirPath)) {
+			log.debug("skipping already-visited directory: "+dir);
+			return;
+		}
+		//String[] files = listFilesSorted(dir);
 		File[] files = dir.listFiles();
 		if(files==null) {
 			String message = "could not list files in directory '"+dir+"'";
@@ -59,7 +100,15 @@ public class MigrationIO {
 		for(File file: files) {
 			String f = file.getName();
 			if(file.isDirectory()) {
-				log.debug("ignored directory: "+f);
+				if(!recursive) {
+					log.debug("ignored directory: "+f);
+				}
+				else if(f.startsWith(".") || f.startsWith("_")) {
+					log.debug("ignored (special/hidden) directory: "+f);
+				}
+				else {
+					scanDirectory(file, splitVersion, getChecksum, recursive, undoOnly, visitedDirs, migs);
+				}
 			}
 			else if(f.startsWith(".") || f.startsWith("_")) {
 				log.debug("ignored (special/hidden) file: "+f);
@@ -77,7 +126,9 @@ public class MigrationIO {
 						log.info("ignored undo file (invalid version: ["+strVersion+"]): "+f);
 						continue;
 					}
-					migs.add(new Migration(strVersion, f, checksum));
+					Migration m = new Migration(strVersion, f, checksum);
+					m.setScriptSource(ScriptSource.of(file));
+					migs.add(m);
 				}
 				else {
 					log.info("ignored undo file (no version): "+f);
@@ -108,6 +159,7 @@ public class MigrationIO {
 							continue;
 						}
 						Migration m = new Migration(strVersion, f, checksum);
+						m.setScriptSource(ScriptSource.of(file));
 						migs.add(m);
 						//log.info("migration file: "+f+" ; mig: "+m);
 					}
@@ -119,6 +171,7 @@ public class MigrationIO {
 				}
 				else {
 					Migration m = new Migration(null, f, checksum);
+					m.setScriptSource(ScriptSource.of(file));
 					migs.add(m);
 				}
 			}
@@ -126,7 +179,6 @@ public class MigrationIO {
 				log.info("ignored file (unknown extension): "+f);
 			}
 		}
-		return migs;
 	}
 
 	/*
@@ -216,6 +268,25 @@ public class MigrationIO {
 			scripts.add(m.getScript());
 		}
 		return scripts;
+	}
+
+	public static boolean hasDuplicatedScripts(List<Migration> migs) {
+		int originalSize = migs.size();
+		Set<String> scripts = getScriptSet(migs);
+		log.debug("hasDuplicatedScripts: originalSize="+originalSize+" ; scriptsSize="+scripts.size());
+		return originalSize != scripts.size();
+	}
+
+	public static Set<String> getDuplicatedScripts(List<Migration> migs) {
+		Set<String> scripts = new HashSet<>();
+		Set<String> duplicates = new TreeSet<>();
+		for(Migration m: migs) {
+			if(scripts.contains(m.getScript())) {
+				duplicates.add(m.getScript());
+			}
+			scripts.add(m.getScript());
+		}
+		return duplicates;
 	}
 
 	public static List<Migration> getMigrationsFromVersion(List<Migration> migs, DotVersion version) {

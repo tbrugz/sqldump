@@ -43,7 +43,9 @@ public class SqlMigrate extends BaseExecutor {
 	public static final String PROP_MIGRATION_TABLE = PRODUCT_NAME + "." + "migration-table";
 	public static final String PROP_MIGRATION_TABLE_SCHEMA = PRODUCT_NAME + "." + "schema-name";
 	public static final String PROP_MIGRATIONS_DIR = PRODUCT_NAME + "." + "migrations-dir";
+	public static final String PROP_MIGRATIONS_DIR_RECURSIVE = PRODUCT_NAME + "." + "migrations-dir.recursive";
 	public static final String PROP_REPEATABLE_MIGRATIONS_DIR = PRODUCT_NAME + "." + "repeatable-migrations-dir";
+	public static final String PROP_REPEATABLE_MIGRATIONS_DIR_RECURSIVE = PRODUCT_NAME + "." + "repeatable-migrations-dir.recursive";
 	public static final String PROP_BASELINE = PRODUCT_NAME + "." + "baseline";
 	public static final String PROP_BASELINE_REPEATABLES = PRODUCT_NAME + "." + "baseline-repeatables";
 	public static final String PROP_BASELINE_VERSION = PRODUCT_NAME + "." + "baseline-version";
@@ -119,6 +121,7 @@ public class SqlMigrate extends BaseExecutor {
 	static final boolean DEFAULT_REPAIR_REMOVE_MISSING = false;
 	static final boolean DEFAULT_REPAIR_RELEASE_LOCK = false;
 	static final boolean DEFAULT_USE_LOCK = false;
+	static final boolean DEFAULT_RECURSIVE = false;
 	static final int DEFAULT_LOCK_WAIT_SECONDS = 0;
 	static final long LOCK_POLL_INTERVAL_MS = 250L;
 	static final int MAX_INSTALLED_BY_LEN = 100;
@@ -127,8 +130,10 @@ public class SqlMigrate extends BaseExecutor {
 	MigrateAction action = null;
 	String migrationsSchemaName = null;
 	String migrationsTable = DEFAULT_MIGRATION_TABLE;
-	String versionedMigrationsDir = null;
-	String repeatableMigrationsDir = null;
+	List<String> versionedMigrationsDirs = null;
+	List<String> repeatableMigrationsDirs = null;
+	boolean migrationsDirRecursive = DEFAULT_RECURSIVE;
+	boolean repeatableMigrationsDirRecursive = DEFAULT_RECURSIVE;
 	String charset = DataDumpUtils.CHARSET_UTF8;
 	
 	// setup/baseline properties
@@ -226,8 +231,16 @@ public class SqlMigrate extends BaseExecutor {
 		}
 		migrationsTable = papp.getProperty(PROP_MIGRATION_TABLE, DEFAULT_MIGRATION_TABLE);
 		migrationsSchemaName = papp.getProperty(PROP_MIGRATION_TABLE_SCHEMA);
-		versionedMigrationsDir = papp.getProperty(PROP_MIGRATIONS_DIR, DEFAULT_MIGRATIONS_DIR);
-		repeatableMigrationsDir = papp.getProperty(PROP_REPEATABLE_MIGRATIONS_DIR, DEFAULT_REPEATABLE_MIGRATIONS_DIR);
+		versionedMigrationsDirs = Utils.getStringListFromProp(papp, PROP_MIGRATIONS_DIR, ",");
+		if(versionedMigrationsDirs==null || versionedMigrationsDirs.isEmpty()) {
+			versionedMigrationsDirs = Collections.singletonList(DEFAULT_MIGRATIONS_DIR);
+		}
+		repeatableMigrationsDirs = Utils.getStringListFromProp(papp, PROP_REPEATABLE_MIGRATIONS_DIR, ",");
+		if(repeatableMigrationsDirs!=null && repeatableMigrationsDirs.isEmpty()) {
+			repeatableMigrationsDirs = null;
+		}
+		migrationsDirRecursive = Utils.getPropBool(papp, PROP_MIGRATIONS_DIR_RECURSIVE, DEFAULT_RECURSIVE);
+		repeatableMigrationsDirRecursive = Utils.getPropBool(papp, PROP_REPEATABLE_MIGRATIONS_DIR_RECURSIVE, migrationsDirRecursive);
 		baseline = Utils.getPropBool(papp, PROP_BASELINE, false);
 		baselineRepeatables = papp.getProperty(PROP_BASELINE_REPEATABLES);
 		baselineVersion = papp.getProperty(PROP_BASELINE_VERSION);
@@ -326,6 +339,28 @@ public class SqlMigrate extends BaseExecutor {
 	
 	String qualifiedTableName(String table) {
 		return (migrationsSchemaName!=null?migrationsSchemaName+".":"") + table;
+	}
+
+	static List<File> toFileList(List<String> dirPaths) {
+		List<File> files = new ArrayList<>(dirPaths.size());
+		for(String p: dirPaths) {
+			files.add(new File(p));
+		}
+		return files;
+	}
+
+	List<Migration> listFsVersionedMigrations(boolean getChecksum) throws FileNotFoundException, IOException {
+		log.info("grabbing fs migrations from: "+versionedMigrationsDirs+(migrationsDirRecursive?" [recursive]":""));
+		return MigrationIO.listMigrations(toFileList(versionedMigrationsDirs), true, getChecksum, migrationsDirRecursive);
+	}
+
+	List<Migration> listFsUndoMigrations(boolean getChecksum) throws FileNotFoundException, IOException {
+		return MigrationIO.listUndoMigrations(toFileList(versionedMigrationsDirs), getChecksum, migrationsDirRecursive);
+	}
+
+	List<Migration> listFsRepeatableMigrations(boolean getChecksum) throws FileNotFoundException, IOException {
+		log.info("grabbing fs repeatable migrations from: "+repeatableMigrationsDirs+(repeatableMigrationsDirRecursive?" [recursive]":""));
+		return MigrationIO.listMigrations(toFileList(repeatableMigrationsDirs), false, getChecksum, repeatableMigrationsDirRecursive);
 	}
 
 	String resolveInstalledBy() {
@@ -493,8 +528,10 @@ public class SqlMigrate extends BaseExecutor {
 		action = null;
 		migrationsSchemaName = null;
 		migrationsTable = DEFAULT_MIGRATION_TABLE;
-		versionedMigrationsDir = null;
-		repeatableMigrationsDir = null;
+		versionedMigrationsDirs = null;
+		repeatableMigrationsDirs = null;
+		migrationsDirRecursive = DEFAULT_RECURSIVE;
+		repeatableMigrationsDirRecursive = DEFAULT_RECURSIVE;
 		charset = DataDumpUtils.CHARSET_UTF8;
 		baseline = false;
 		baselineVersion = null;
@@ -529,8 +566,7 @@ public class SqlMigrate extends BaseExecutor {
 		List<Migration> mds = md.listVersionedMigrations(conn);
 		MigrationIO.sortMigrationsByVersion(mds);
 
-		log.info("grabbing fs migrations from: "+versionedMigrationsDir);
-		List<Migration> mios = MigrationIO.listMigrations(new File(versionedMigrationsDir), true, getChecksumForVersionedScripts);
+		List<Migration> mios = listFsVersionedMigrations(getChecksumForVersionedScripts);
 		MigrationIO.sortMigrationsByVersion(mios);
 
 		boolean hasDbDuplicates = MigrationIO.hasDuplicatedVersions(mds);
@@ -645,10 +681,17 @@ public class SqlMigrate extends BaseExecutor {
 		}
 		// all: insert all
 		else if(BASELINE_REPEATABLES_ALL.equals( baselineRepeatables )) {
-			log.info("grabbing fs repeatable migrations from: "+repeatableMigrationsDir);
-			List<Migration> umfs = MigrationIO.listMigrations(new File(repeatableMigrationsDir), false, true);
+			List<Migration> umfs = listFsRepeatableMigrations(true);
 			MigrationIO.sortMigrationsByScript(umfs);
 			//XXX: check for duplicates... hasDuplicates?
+			if(MigrationIO.hasDuplicatedScripts(umfs)) {
+				String message = "duplicated repeatable migration scripts found "+MigrationIO.getDuplicatedScripts(umfs)+". can't proceed";
+				log.error(message);
+				if(failonerror) {
+					throw new IllegalStateException(message);
+				}
+				return;
+			}
 			Set<String> sdb = MigrationIO.getScriptSet(umd);
 			Set<String> sio = MigrationIO.getScriptSet(umfs);
 
@@ -760,8 +803,7 @@ public class SqlMigrate extends BaseExecutor {
 			}
 		}
 		
-		log.info("grabbing fs migrations from: "+versionedMigrationsDir);
-		List<Migration> mios = MigrationIO.listMigrations(new File(versionedMigrationsDir), true, getChecksumForVersionedScripts);
+		List<Migration> mios = listFsVersionedMigrations(getChecksumForVersionedScripts);
 		MigrationIO.sortMigrationsByVersion(mios);
 		if(log.isDebugEnabled()) {
 			log.debug(">> filesystem migrations:");
@@ -822,7 +864,7 @@ public class SqlMigrate extends BaseExecutor {
 		}
 
 		// check undo (down) scripts
-		List<Migration> mUndos = MigrationIO.listUndoMigrations(new File(versionedMigrationsDir), false);
+		List<Migration> mUndos = listFsUndoMigrations(false);
 		if(!mUndos.isEmpty()) {
 			if(MigrationIO.hasDuplicatedVersions(mUndos)) {
 				Set<DotVersion> uDups = MigrationIO.getDuplicatedVersions(mUndos);
@@ -837,7 +879,7 @@ public class SqlMigrate extends BaseExecutor {
 		}
 		
 		// show repeatable migrations
-		if(repeatableMigrationsDir!=null) {
+		if(repeatableMigrationsDirs!=null) {
 			doStatus4RepeatableMigrations(md);
 		}
 		
@@ -867,8 +909,7 @@ public class SqlMigrate extends BaseExecutor {
 		List<Migration> mds = md.listVersionedMigrations(conn);
 		MigrationIO.sortMigrationsByVersion(mds);
 
-		log.info("grabbing fs migrations from: "+versionedMigrationsDir);
-		List<Migration> mios = MigrationIO.listMigrations(new File(versionedMigrationsDir), true, getChecksumForVersionedScripts);
+		List<Migration> mios = listFsVersionedMigrations(getChecksumForVersionedScripts);
 		MigrationIO.sortMigrationsByVersion(mios);
 
 		boolean hasDbDuplicates = MigrationIO.hasDuplicatedVersions(mds);
@@ -889,7 +930,7 @@ public class SqlMigrate extends BaseExecutor {
 		}
 
 		// 3. check undo (down) scripts (duplicates & orphan down-scripts without matching up-script)
-		List<Migration> mUndos = MigrationIO.listUndoMigrations(new File(versionedMigrationsDir), false);
+		List<Migration> mUndos = listFsUndoMigrations(false);
 		if(!mUndos.isEmpty()) {
 			if(MigrationIO.hasDuplicatedVersions(mUndos)) {
 				Set<DotVersion> uDups = MigrationIO.getDuplicatedVersions(mUndos);
@@ -901,11 +942,13 @@ public class SqlMigrate extends BaseExecutor {
 			}
 		}
 
-		// 4. check repeatable migrations (missing from FS)
-		if(repeatableMigrationsDir!=null) {
+		// 4. check repeatable migrations (duplicates & missing from FS)
+		if(repeatableMigrationsDirs!=null) {
 			List<Migration> umd = md.listUnversionedMigrations(conn);
-			log.info("grabbing fs repeatable migrations from: "+repeatableMigrationsDir);
-			List<Migration> umfs = MigrationIO.listMigrations(new File(repeatableMigrationsDir), false, true);
+			List<Migration> umfs = listFsRepeatableMigrations(true);
+			if(MigrationIO.hasDuplicatedScripts(umfs)) {
+				errors.add("duplicated repeatable migration scripts found "+MigrationIO.getDuplicatedScripts(umfs));
+			}
 			Set<String> sdb = MigrationIO.getScriptSet(umd);
 			Set<String> sio = MigrationIO.getScriptSet(umfs);
 			Set<String> missingRep = MigrationIO.diffSets(sdb, sio);
@@ -986,8 +1029,7 @@ public class SqlMigrate extends BaseExecutor {
 			List<Migration> mds = md.listVersionedMigrations(conn);
 			MigrationIO.sortMigrationsByVersion(mds);
 
-			log.info("grabbing fs migrations from: "+versionedMigrationsDir);
-			List<Migration> mios = MigrationIO.listMigrations(new File(versionedMigrationsDir), true, getChecksumForVersionedScripts);
+			List<Migration> mios = listFsVersionedMigrations(getChecksumForVersionedScripts);
 			MigrationIO.sortMigrationsByVersion(mios);
 
 			boolean hasDbDuplicates = MigrationIO.hasDuplicatedVersions(mds);
@@ -1065,10 +1107,17 @@ public class SqlMigrate extends BaseExecutor {
 			}
 
 			// 3. optionally remove applied repeatable migrations missing from FS (skipped if scoped via repair-versions)
-			if(repeatableMigrationsDir!=null && allowedVersions==null) {
+			if(repeatableMigrationsDirs!=null && allowedVersions==null) {
 				List<Migration> umd = md.listUnversionedMigrations(conn);
-				log.info("grabbing fs repeatable migrations from: "+repeatableMigrationsDir);
-				List<Migration> umfs = MigrationIO.listMigrations(new File(repeatableMigrationsDir), false, true);
+				List<Migration> umfs = listFsRepeatableMigrations(true);
+				if(MigrationIO.hasDuplicatedScripts(umfs)) {
+					String message = "duplicated repeatable migration scripts found "+MigrationIO.getDuplicatedScripts(umfs)+". can't proceed";
+					log.error(message);
+					if(failonerror) {
+						throw new IllegalStateException(message);
+					}
+					return;
+				}
 				Set<String> sdb = MigrationIO.getScriptSet(umd);
 				Set<String> sio = MigrationIO.getScriptSet(umfs);
 				Set<String> missingRep = MigrationIO.diffSets(sdb, sio);
@@ -1239,10 +1288,8 @@ public class SqlMigrate extends BaseExecutor {
 			List<Migration> mds = md.listVersionedMigrations(conn);
 			MigrationIO.sortMigrationsByVersion(mds);
 
-			log.info("grabbing fs migrations from: "+versionedMigrationsDir);
-			File migDir = new File(versionedMigrationsDir);
-			List<Migration> mios = MigrationIO.listMigrations(migDir, true, false);
-			List<Migration> mUndos = MigrationIO.listUndoMigrations(migDir, false);
+			List<Migration> mios = listFsVersionedMigrations(false);
+			List<Migration> mUndos = listFsUndoMigrations(false);
 
 			boolean hasDbDuplicates = MigrationIO.hasDuplicatedVersions(mds);
 			boolean hasFsDuplicates = MigrationIO.hasDuplicatedVersions(mios);
@@ -1316,7 +1363,7 @@ public class SqlMigrate extends BaseExecutor {
 					if(!isDryRun()) {
 						log.info("undoing migration "+mdb+" using script '"+undoMig.getScript()+"'");
 						try {
-							executeScript(versionedMigrationsDir, undoMig.getScript());
+							executeScript(undoMig);
 							md.removeByVersion(mdb, conn);
 							ConnectionUtil.doCommitIfNotAutocommit(conn);
 							countUndone++;
@@ -1358,8 +1405,7 @@ public class SqlMigrate extends BaseExecutor {
 				log.debug(m);
 			}
 		}
-		log.info("grabbing fs repeatable migrations from: "+repeatableMigrationsDir);
-		List<Migration> umfs = MigrationIO.listMigrations(new File(repeatableMigrationsDir), false, true);
+		List<Migration> umfs = listFsRepeatableMigrations(true);
 		umfs.sort(new Migration.MigrationScriptComparator());
 		if(log.isDebugEnabled()) {
 			log.debug(">> filesystem repeatable migrations:");
@@ -1368,6 +1414,11 @@ public class SqlMigrate extends BaseExecutor {
 			}
 		}
 		//XXX: check for duplicates... hasDuplicates?
+		if(MigrationIO.hasDuplicatedScripts(umfs)) {
+			Set<String> dups = MigrationIO.getDuplicatedScripts(umfs);
+			log.warn("filesystem repeatable migrations have duplicates [#"+dups.size()+"]: "+dups);
+			return;
+		}
 		Set<String> sdb = MigrationIO.getScriptSet(umd);
 		Set<String> sio = MigrationIO.getScriptSet(umfs);
 
@@ -1460,8 +1511,7 @@ public class SqlMigrate extends BaseExecutor {
 			List<Migration> mds = md.listVersionedMigrations(conn);
 			MigrationIO.sortMigrationsByVersion(mds);
 
-			log.info("grabbing fs migrations from: "+versionedMigrationsDir);
-			List<Migration> mios = MigrationIO.listMigrations(new File(versionedMigrationsDir), true, getChecksumForVersionedScripts);
+			List<Migration> mios = listFsVersionedMigrations(getChecksumForVersionedScripts);
 			MigrationIO.sortMigrationsByVersion(mios);
 
 			boolean hasDbDuplicates = MigrationIO.hasDuplicatedVersions(mds);
@@ -1546,7 +1596,7 @@ public class SqlMigrate extends BaseExecutor {
 							// exec and save and commit
 							try {
 								long scriptStart = System.currentTimeMillis();
-								executeScript(versionedMigrationsDir, m.getScript());
+								executeScript(m);
 								long scriptElapsed = System.currentTimeMillis() - scriptStart;
 								m.setAuditInfo(new Timestamp(System.currentTimeMillis()), auditUser, scriptElapsed, Migration.STATUS_EXECUTED);
 								md.save(m, conn);
@@ -1600,7 +1650,7 @@ public class SqlMigrate extends BaseExecutor {
 			}
 			
 			// run repeatable migrations
-			if(repeatableMigrationsDir!=null) {
+			if(repeatableMigrationsDirs!=null) {
 				doMigrateRepeatableMigrations(md);
 			}
 
@@ -1618,10 +1668,17 @@ public class SqlMigrate extends BaseExecutor {
 		long initTime = System.currentTimeMillis();
 		List<Migration> umd = md.listUnversionedMigrations(conn);
 		MigrationIO.sortMigrationsByScript(umd);
-		log.info("grabbing fs repeatable migrations from: "+repeatableMigrationsDir);
-		List<Migration> umfs = MigrationIO.listMigrations(new File(repeatableMigrationsDir), false, true);
+		List<Migration> umfs = listFsRepeatableMigrations(true);
 		MigrationIO.sortMigrationsByScript(umfs);
 		//XXX: check for duplicates... hasDuplicates?
+		if(MigrationIO.hasDuplicatedScripts(umfs)) {
+			String message = "duplicated repeatable migration scripts found "+MigrationIO.getDuplicatedScripts(umfs)+". can't proceed";
+			log.error(message);
+			if(failonerror) {
+				throw new IllegalStateException(message);
+			}
+			return;
+		}
 		Set<String> sdb = MigrationIO.getScriptSet(umd);
 		Set<String> sio = MigrationIO.getScriptSet(umfs);
 
@@ -1672,7 +1729,7 @@ public class SqlMigrate extends BaseExecutor {
 					// exec and save and commit
 					try {
 						long scriptStart = System.currentTimeMillis();
-						executeScript(repeatableMigrationsDir, mfs.getScript());
+						executeScript(mfs);
 						long scriptElapsed = System.currentTimeMillis() - scriptStart;
 						mfs.setAuditInfo(new Timestamp(System.currentTimeMillis()), auditUser, scriptElapsed, Migration.STATUS_EXECUTED);
 						if(mdb==null) {
@@ -1737,13 +1794,21 @@ public class SqlMigrate extends BaseExecutor {
 		doMigrate();
 	}
 
-	void executeScript(String dir, String script) throws IOException, SQLException {
+	void executeScript(Migration m) throws IOException, SQLException {
+		ScriptSource source = m.getScriptSource();
+		if(source==null) {
+			throw new IllegalStateException("No ScriptSource associated with migration: "+m);
+		}
+		executeScript(source);
+	}
+
+	void executeScript(ScriptSource source) throws IOException, SQLException {
+		String script = source.getName();
+		File file = source.getFile();
 		if(script.endsWith(".sql")) {
-			executeFileContents(dir, script);
+			executeFileContents(file, script);
 		}
 		else if(script.endsWith(".properties")) { // import.properties
-			File file = new File(dir, script);
-			
 			Importer importer = ImporterUtils.getImporter(file, failonerror);
 			importer.setConnection(conn);
 			importer.importData();
@@ -1756,11 +1821,14 @@ public class SqlMigrate extends BaseExecutor {
 		}
 	}
 
+	void executeScript(String dir, String script) throws IOException, SQLException {
+		executeScript(ScriptSource.of(new File(dir, script)));
+	}
+
 	/*
 	 * see also: tbrugz.sqldump.sqlrun.StmtProc.execFile()
 	 */
-	void executeFileContents(String dir, String script) throws IOException, SQLException {
-		File file = new File(dir, script);
+	void executeFileContents(File file, String script) throws IOException, SQLException {
 		Tokenizer scanner = TokenizerStrategy.getDefaultTokenizer(file, charset);
 		int stmtCount = 0;
 		long updateCount = 0;

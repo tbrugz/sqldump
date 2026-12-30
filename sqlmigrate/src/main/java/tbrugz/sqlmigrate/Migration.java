@@ -15,6 +15,7 @@ public class Migration {
 	String installedBy;
 	Long executionTime;
 	String runStatus;
+	transient ScriptSource scriptSource;
 	//executed/run status (executed/not executed);
 	//Boolean hasRun; //needed? if migration is present, it has run...
 	//(script) sync status (avaiable/not avaiable/checksum mismatch) [NOT NEEDED IN DATABASE] ;	
@@ -62,6 +63,14 @@ public class Migration {
 
 	public String getRunStatus() {
 		return runStatus;
+	}
+
+	public ScriptSource getScriptSource() {
+		return scriptSource;
+	}
+
+	public void setScriptSource(ScriptSource scriptSource) {
+		this.scriptSource = scriptSource;
 	}
 
 	public void setAuditInfo(Timestamp installedOn, String installedBy, Long executionTime, String runStatus) {
