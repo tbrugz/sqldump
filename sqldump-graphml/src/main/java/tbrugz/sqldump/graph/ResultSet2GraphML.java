@@ -262,15 +262,18 @@ public class ResultSet2GraphML extends AbstractSQLProc {
 				continue;
 			}
 			if(hasEdgeWidth) {
-				Double edgeWidth = rsEdges.getDouble(COL_EDGE_WIDTH);
-				if(!hasEdgeLabel) {
-					edge.setName(nf.format(edgeWidth));
-				}
-				edge.setWidth(edgeWidth);
+				double edgeWidthVal = rsEdges.getDouble(COL_EDGE_WIDTH);
+				if(!rsEdges.wasNull()) {
+					Double edgeWidth = edgeWidthVal;
+					if(!hasEdgeLabel) {
+						edge.setName(nf.format(edgeWidth));
+					}
+					edge.setWidth(edgeWidth);
 
-				double width = useAbsolute? Math.abs(edgeWidth) : edgeWidth;
-				if(width>maxWidth) { maxWidth = width; }
-				if(width<minWidth) { minWidth = width; }
+					double width = useAbsolute? Math.abs(edgeWidth) : edgeWidth;
+					if(width>maxWidth) { maxWidth = width; }
+					if(width<minWidth) { minWidth = width; }
+				}
 			}
 			if(hasEdgeType) {
 				String edgeType = rsEdges.getString(COL_EDGE_TYPE);

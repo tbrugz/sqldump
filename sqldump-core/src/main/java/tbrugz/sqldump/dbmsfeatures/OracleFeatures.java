@@ -785,9 +785,12 @@ public class OracleFeatures extends AbstractDBMSFeatures {
 			Sequence s = new Sequence();
 			s.setName( rs.getString(1) );
 			s.setSchemaName(schemaPattern);
-			s.setMinValue(rs.getLong(2));
-			s.setIncrementBy(rs.getLong(3));
-			s.setLastNumber(rs.getLong(4));
+			long minVal = rs.getLong(2);
+			if(!rs.wasNull()) { s.setMinValue(minVal); }
+			long incBy = rs.getLong(3);
+			if(!rs.wasNull()) { s.setIncrementBy(incBy); }
+			long lastNum = rs.getLong(4);
+			if(!rs.wasNull()) { s.setLastNumber(lastNum); }
 			seqs.add(s);
 			count++;
 		}

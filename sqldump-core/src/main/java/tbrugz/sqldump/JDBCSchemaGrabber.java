@@ -958,11 +958,13 @@ public class JDBCSchemaGrabber extends AbstractModelDumper implements SchemaMode
 			}
 			
 			try {
-				ep.setPosition(rs.getInt("ORDINAL_POSITION"));
+				int pos = rs.getInt("ORDINAL_POSITION");
+				ep.setPosition(rs.wasNull() ? null : pos);
 			}
 			catch(SQLException e) {
 				try {
-					ep.setPosition(rs.getInt("SEQUENCE")); //XXX: oracle-only?
+					int pos = rs.getInt("SEQUENCE"); //XXX: oracle-only?
+					ep.setPosition(rs.wasNull() ? null : pos);
 				}
 				catch(SQLException e2) {
 					log.warn("column name for procedure parameter ordinal position not found: "+e);
@@ -976,7 +978,7 @@ public class JDBCSchemaGrabber extends AbstractModelDumper implements SchemaMode
 			if(eo==null) {
 				eo = DBIdentifiable.getDBIdentifiableByTypeSchemaAndName(eos, DBObjectType.FUNCTION, pSchem, pName);
 				//XXX: oracle driver adds 1 to function parameter positions...
-				if( DBID_ORACLE.equals(dbid) ) {
+				if( DBID_ORACLE.equals(dbid) && ep.getPosition()!=null ) {
 					ep.setPosition(ep.getPosition()-1);
 				}
 			}
@@ -985,7 +987,7 @@ public class JDBCSchemaGrabber extends AbstractModelDumper implements SchemaMode
 				return;
 			}
 			
-			if(ep.getPosition()==0) { 
+			if(Integer.valueOf(0).equals(ep.getPosition())) { 
 				eo.setReturnParam(ep);
 			}
 			else {
@@ -1058,7 +1060,8 @@ public class JDBCSchemaGrabber extends AbstractModelDumper implements SchemaMode
 			}
 			
 			try {
-				ep.setPosition(rs.getInt("ORDINAL_POSITION"));
+				int pos = rs.getInt("ORDINAL_POSITION");
+				ep.setPosition(rs.wasNull() ? null : pos);
 			}
 			catch(SQLException e) {
 				log.warn("unknown column name for function parameter ordinal position: "+e);
@@ -1072,7 +1075,7 @@ public class JDBCSchemaGrabber extends AbstractModelDumper implements SchemaMode
 				return;
 			}
 
-			if(ep.getPosition()==0) {
+			if(Integer.valueOf(0).equals(ep.getPosition())) {
 				eo.setReturnParam(ep);
 			}
 			else {
@@ -1269,12 +1272,10 @@ public class JDBCSchemaGrabber extends AbstractModelDumper implements SchemaMode
 				fk.setFkTableSchemaName(fkrs.getString("FKTABLE_SCHEM"));
 				String pkTableCatalog = fkrs.getString("PKTABLE_CAT");
 				String fkTableCatalog = fkrs.getString("FKTABLE_CAT");
-				String updateRuleStr = fkrs.getString("UPDATE_RULE");
-				int updateRule = -1;
-				if(updateRuleStr!=null) {
-					updateRule = fkrs.getInt("UPDATE_RULE");
-				}
-				int deleteRule = fkrs.getInt("DELETE_RULE");
+				int updateRuleVal = fkrs.getInt("UPDATE_RULE");
+				Integer updateRule = fkrs.wasNull() ? null : updateRuleVal;
+				int deleteRuleVal = fkrs.getInt("DELETE_RULE");
+				Integer deleteRule = fkrs.wasNull() ? null : deleteRuleVal;
 				fk.setUpdateRule(UpdateRule.getUpdateRule(updateRule));
 				fk.setDeleteRule(UpdateRule.getUpdateRule(deleteRule));
 				//log.info("fk: "+fkName+" :: rules: "+updateRule+"|"+fk.updateRule+" / "+deleteRule+"|"+fk.deleteRule+"");

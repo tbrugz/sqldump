@@ -201,10 +201,14 @@ public class DerbyFeatures extends DefaultDBMSFeatures {
 		while(rs.next()) {
 			Sequence s = new Sequence();
 			s.setName( rs.getString(1) );
-			s.setMinValue(rs.getLong(2));
-			s.setMaxValue(rs.getLong(3));
-			s.setLastNumber(rs.getLong(4));
-			s.setIncrementBy(rs.getLong(5));
+			long minVal = rs.getLong(2);
+			if(!rs.wasNull()) { s.setMinValue(minVal); }
+			long maxVal = rs.getLong(3);
+			if(!rs.wasNull()) { s.setMaxValue(maxVal); }
+			long lastNum = rs.getLong(4);
+			if(!rs.wasNull()) { s.setLastNumber(lastNum); }
+			long incBy = rs.getLong(5);
+			if(!rs.wasNull()) { s.setIncrementBy(incBy); }
 			s.setSchemaName( rs.getString(7) );
 			seqs.add(s);
 			count++;
