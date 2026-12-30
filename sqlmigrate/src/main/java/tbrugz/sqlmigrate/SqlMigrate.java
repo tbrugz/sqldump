@@ -3,6 +3,7 @@ package tbrugz.sqlmigrate;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.sql.SQLException;
@@ -341,26 +342,18 @@ public class SqlMigrate extends BaseExecutor {
 		return (migrationsSchemaName!=null?migrationsSchemaName+".":"") + table;
 	}
 
-	static List<File> toFileList(List<String> dirPaths) {
-		List<File> files = new ArrayList<>(dirPaths.size());
-		for(String p: dirPaths) {
-			files.add(new File(p));
-		}
-		return files;
+	List<Migration> listFsVersionedMigrations(boolean getChecksum) throws IOException {
+		log.info("grabbing migrations from: "+versionedMigrationsDirs+(migrationsDirRecursive?" [recursive]":""));
+		return MigrationIO.listMigrationsFromLocations(versionedMigrationsDirs, MigrationIO.MigrationType.VERSIONED, getChecksum, migrationsDirRecursive);
 	}
 
-	List<Migration> listFsVersionedMigrations(boolean getChecksum) throws FileNotFoundException, IOException {
-		log.info("grabbing fs migrations from: "+versionedMigrationsDirs+(migrationsDirRecursive?" [recursive]":""));
-		return MigrationIO.listVersionedMigrations(toFileList(versionedMigrationsDirs), getChecksum, migrationsDirRecursive);
+	List<Migration> listFsUndoMigrations(boolean getChecksum) throws IOException {
+		return MigrationIO.listMigrationsFromLocations(versionedMigrationsDirs, MigrationIO.MigrationType.UNDO, getChecksum, migrationsDirRecursive);
 	}
 
-	List<Migration> listFsUndoMigrations(boolean getChecksum) throws FileNotFoundException, IOException {
-		return MigrationIO.listUndoMigrations(toFileList(versionedMigrationsDirs), getChecksum, migrationsDirRecursive);
-	}
-
-	List<Migration> listFsRepeatableMigrations(boolean getChecksum) throws FileNotFoundException, IOException {
-		log.info("grabbing fs repeatable migrations from: "+repeatableMigrationsDirs+(repeatableMigrationsDirRecursive?" [recursive]":""));
-		return MigrationIO.listRepeatableMigrations(toFileList(repeatableMigrationsDirs), getChecksum, repeatableMigrationsDirRecursive);
+	List<Migration> listFsRepeatableMigrations(boolean getChecksum) throws IOException {
+		log.info("grabbing repeatable migrations from: "+repeatableMigrationsDirs+(repeatableMigrationsDirRecursive?" [recursive]":""));
+		return MigrationIO.listMigrationsFromLocations(repeatableMigrationsDirs, MigrationIO.MigrationType.REPEATABLE, getChecksum, repeatableMigrationsDirRecursive);
 	}
 
 	String resolveInstalledBy() {
@@ -1804,11 +1797,14 @@ public class SqlMigrate extends BaseExecutor {
 
 	void executeScript(ScriptSource source) throws IOException, SQLException {
 		String script = source.getName();
-		File file = source.getFile();
 		if(script.endsWith(".sql")) {
-			executeFileContents(file, script);
+			executeFileContents(source);
 		}
 		else if(script.endsWith(".properties")) { // import.properties
+			File file = source.getFile();
+			if(file==null) {
+				throw new UnsupportedOperationException("'.properties' import scripts are not supported inside JAR classpath locations: "+source.getLocation());
+			}
 			Importer importer = ImporterUtils.getImporter(file, failonerror);
 			importer.setConnection(conn);
 			importer.importData();
@@ -1828,11 +1824,13 @@ public class SqlMigrate extends BaseExecutor {
 	/*
 	 * see also: tbrugz.sqldump.sqlrun.StmtProc.execFile()
 	 */
-	void executeFileContents(File file, String script) throws IOException, SQLException {
-		Tokenizer scanner = TokenizerStrategy.getDefaultTokenizer(file, charset);
+	void executeFileContents(ScriptSource source) throws IOException, SQLException {
+		String script = source.getName();
 		int stmtCount = 0;
 		long updateCount = 0;
-		try (Statement st = conn.createStatement()) {
+		try (InputStream is = source.openStream();
+				Statement st = conn.createStatement()) {
+			Tokenizer scanner = TokenizerStrategy.getDefaultTokenizer(is, charset);
 			for(String sql: scanner) {
 				if(!TokenizerUtil.containsSqlStatmement(sql)) { continue; }
 				/*if(replacePropsOnFileContents) {

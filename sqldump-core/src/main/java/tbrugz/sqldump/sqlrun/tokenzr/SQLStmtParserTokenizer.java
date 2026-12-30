@@ -31,7 +31,7 @@ public class SQLStmtParserTokenizer implements Tokenizer, Iterator<String>, Iter
 		this(new BufferedInputStream(new FileInputStream(file)), charset);
 	}
 
-	SQLStmtParserTokenizer(InputStream is, String charset) {
+	public SQLStmtParserTokenizer(InputStream is, String charset) {
 		//this.inputEncoding = charset;
 		try {
 			isr = new InputStreamReader(is, charset);

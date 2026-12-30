@@ -1,7 +1,9 @@
 package tbrugz.sqldump.sqlrun.tokenzr;
 
+import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
@@ -108,6 +110,10 @@ public enum TokenizerStrategy {
 
 	public static Tokenizer getDefaultTokenizer(File file, String inputEncoding) throws IOException {
 		return getTokenizer(DEFAULT_STRATEGY, file, inputEncoding, false, true);
+	}
+
+	public static Tokenizer getDefaultTokenizer(InputStream is, String inputEncoding) {
+		return new SQLStmtParserTokenizer(new BufferedInputStream(is), inputEncoding);
 	}
 	
 }

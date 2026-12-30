@@ -3,13 +3,20 @@ package tbrugz.sqlmigrate;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.JarURLConnection;
+import java.net.URISyntaxException;
+import java.net.URL;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
@@ -22,6 +29,8 @@ public class MigrationIO {
 
 	public static final String UNDO_SUFFIX_SQL = ".down.sql";
 	public static final String UNDO_SUFFIX_PROPERTIES = ".down.properties";
+	public static final String PREFIX_CLASSPATH = "classpath:";
+	public static final String PREFIX_FILESYSTEM = "filesystem:";
 
 	public enum MigrationType {
 		VERSIONED,
@@ -92,6 +101,160 @@ public class MigrationIO {
 		return migs;
 	}
 
+	public static List<Migration> listMigrationsFromLocations(List<String> locations, MigrationType type, boolean getChecksum, boolean recursive) throws IOException {
+		return listMigrationsFromLocations(locations, type, getChecksum, recursive, null);
+	}
+
+	public static List<Migration> listMigrationsFromLocations(List<String> locations, MigrationType type, boolean getChecksum, boolean recursive, ClassLoader classLoader) throws IOException {
+		ClassLoader cl = classLoader != null ? classLoader : defaultClassLoader();
+		List<Migration> migs = new ArrayList<>();
+		Set<Path> visitedDirs = new HashSet<>();
+		Set<String> visitedJarEntries = new HashSet<>();
+		for(String location: locations) {
+			if(location.startsWith(PREFIX_CLASSPATH)) {
+				String resourcePath = normalizeClasspathPath(location.substring(PREFIX_CLASSPATH.length()));
+				scanClasspathLocation(location, resourcePath, cl, type, getChecksum, recursive, visitedDirs, visitedJarEntries, migs);
+			}
+			else {
+				String fsPath = location.startsWith(PREFIX_FILESYSTEM)
+						? location.substring(PREFIX_FILESYSTEM.length())
+						: location;
+				File dir = new File(fsPath);
+				if(!dir.isDirectory()) {
+					String message = "path '"+dir+"' is not a directory";
+					log.error(message);
+					throw new IllegalArgumentException(message);
+				}
+				scanDirectory(dir, type, getChecksum, recursive, visitedDirs, migs);
+			}
+		}
+		return migs;
+	}
+
+	static ClassLoader defaultClassLoader() {
+		ClassLoader cl = Thread.currentThread().getContextClassLoader();
+		return cl != null ? cl : MigrationIO.class.getClassLoader();
+	}
+
+	static String normalizeClasspathPath(String path) {
+		String p = path.trim();
+		while(p.startsWith("/")) { p = p.substring(1); }
+		while(p.endsWith("/")) { p = p.substring(0, p.length()-1); }
+		return p;
+	}
+
+	static void scanClasspathLocation(String rawLocation, String resourcePath, ClassLoader cl,
+			MigrationType type, boolean getChecksum, boolean recursive,
+			Set<Path> visitedDirs, Set<String> visitedJarEntries, List<Migration> migs) throws IOException {
+		Enumeration<URL> urls = cl.getResources(resourcePath);
+		if(!urls.hasMoreElements()) {
+			String message = "classpath location '"+rawLocation+"' not found";
+			log.error(message);
+			throw new IllegalArgumentException(message);
+		}
+		while(urls.hasMoreElements()) {
+			URL url = urls.nextElement();
+			String protocol = url.getProtocol();
+			if("file".equals(protocol)) {
+				File dir = urlToFile(url);
+				if(!dir.isDirectory()) {
+					String message = "classpath location '"+rawLocation+"' is not a directory: "+url;
+					log.error(message);
+					throw new IllegalArgumentException(message);
+				}
+				scanDirectory(dir, type, getChecksum, recursive, visitedDirs, migs);
+			}
+			else if("jar".equals(protocol)) {
+				scanJar(url, resourcePath, type, getChecksum, recursive, visitedJarEntries, migs);
+			}
+			else {
+				String message = "unsupported URL protocol '"+protocol+"' for classpath location '"+rawLocation+"': "+url;
+				log.error(message);
+				throw new UnsupportedOperationException(message);
+			}
+		}
+	}
+
+	static File urlToFile(URL url) {
+		try {
+			return new File(url.toURI());
+		}
+		catch(URISyntaxException e) {
+			return new File(url.getPath());
+		}
+	}
+
+	static void scanJar(URL jarDirUrl, String resourcePath, MigrationType type, boolean getChecksum, boolean recursive,
+			Set<String> visitedJarEntries, List<Migration> migs) throws IOException {
+		JarURLConnection conn = (JarURLConnection) jarDirUrl.openConnection();
+		URL jarFileUrl = conn.getJarFileURL();
+		String jarBase = "jar:" + jarFileUrl.toExternalForm() + "!/";
+		String prefix = resourcePath.isEmpty() ? "" : resourcePath + "/";
+
+		if("file".equals(jarFileUrl.getProtocol())) {
+			try (JarFile jarFile = new JarFile(urlToFile(jarFileUrl))) {
+				scanJarEntries(jarFile, jarBase, prefix, type, getChecksum, recursive, visitedJarEntries, migs);
+			}
+		}
+		else {
+			conn.setUseCaches(false);
+			try (JarFile jarFile = conn.getJarFile()) {
+				scanJarEntries(jarFile, jarBase, prefix, type, getChecksum, recursive, visitedJarEntries, migs);
+			}
+		}
+	}
+
+	static void scanJarEntries(JarFile jarFile, String jarBase, String prefix, MigrationType type, boolean getChecksum, boolean recursive,
+			Set<String> visitedJarEntries, List<Migration> migs) throws IOException {
+		Enumeration<JarEntry> entries = jarFile.entries();
+		while(entries.hasMoreElements()) {
+			JarEntry entry = entries.nextElement();
+			if(entry.isDirectory()) {
+				continue;
+			}
+			String entryName = entry.getName();
+			if(!prefix.isEmpty() && !entryName.startsWith(prefix)) {
+				continue;
+			}
+			String relPath = entryName.substring(prefix.length());
+			if(relPath.isEmpty()) {
+				continue;
+			}
+			int lastSlash = relPath.lastIndexOf('/');
+			if(lastSlash >= 0) {
+				if(!recursive) {
+					log.debug("ignored nested jar entry: "+entryName);
+					continue;
+				}
+				if(hasSpecialDirectorySegment(relPath.substring(0, lastSlash))) {
+					log.debug("ignored (special/hidden) jar directory entry: "+entryName);
+					continue;
+				}
+			}
+			String fileName = (lastSlash >= 0) ? relPath.substring(lastSlash + 1) : relPath;
+			if(fileName.startsWith(".") || fileName.startsWith("_")) {
+				log.debug("ignored (special/hidden) file: "+fileName);
+				continue;
+			}
+			String entryKey = jarBase + entryName;
+			if(!visitedJarEntries.add(entryKey)) {
+				log.debug("skipping already-visited jar entry: "+entryKey);
+				continue;
+			}
+			ScriptSource source = ScriptSource.of(fileName, new URL(entryKey));
+			processScriptSource(source, type, getChecksum, migs);
+		}
+	}
+
+	static boolean hasSpecialDirectorySegment(String dirPath) {
+		for(String seg: dirPath.split("/")) {
+			if(seg.startsWith(".") || seg.startsWith("_")) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	static Path resolveDirPath(File dir) {
 		try {
 			return dir.toPath().toRealPath();
@@ -131,39 +294,53 @@ public class MigrationIO {
 			else if(f.startsWith(".") || f.startsWith("_")) {
 				log.debug("ignored (special/hidden) file: "+f);
 			}
-			else if(type == MigrationType.UNDO) {
-				if(!isUndoScript(f)) {
-					log.debug("ignored non-undo file: "+f);
-					continue;
-				}
-				parseVersionedMigration(file, f, getChecksum, "undo ", migs);
-			}
-			else if(f.endsWith(".sql") || f.endsWith(".properties")) {
-				// '.sql' - sql script
-				// '.properties' - import (csv, xls, ...)
-				//XXX: .diff.xml, .diff.json
-				//log.info("file: "+f);
-				if(type == MigrationType.VERSIONED) {
-					if(isUndoScript(f)) {
-						log.debug("ignored undo script: "+f);
-						continue;
-					}
-					parseVersionedMigration(file, f, getChecksum, "", migs);
-				}
-				else {
-					Long checksum = getChecksum ? ChecksumUtils.getChecksumCRC32(file) : null;
-					Migration m = new Migration(null, f, checksum);
-					m.setScriptSource(ScriptSource.of(file));
-					migs.add(m);
-				}
-			}
 			else {
-				log.info("ignored file (unknown extension): "+f);
+				processScriptSource(ScriptSource.of(file), type, getChecksum, migs);
 			}
 		}
 	}
 
-	static void parseVersionedMigration(File file, String f, boolean getChecksum, String labelPrefix, List<Migration> migs) throws IOException {
+	static void processScriptSource(ScriptSource source, MigrationType type, boolean getChecksum, List<Migration> migs) throws IOException {
+		String f = source.getName();
+		if(type == MigrationType.UNDO) {
+			if(!isUndoScript(f)) {
+				log.debug("ignored non-undo file: "+f);
+				return;
+			}
+			parseVersionedMigration(source, getChecksum, "undo ", migs);
+		}
+		else if(f.endsWith(".sql") || f.endsWith(".properties")) {
+			// '.sql' - sql script
+			// '.properties' - import (csv, xls, ...)
+			//XXX: .diff.xml, .diff.json
+			//log.info("file: "+f);
+			if(type == MigrationType.VERSIONED) {
+				if(isUndoScript(f)) {
+					log.debug("ignored undo script: "+f);
+					return;
+				}
+				parseVersionedMigration(source, getChecksum, "", migs);
+			}
+			else {
+				Long checksum = getChecksum ? computeChecksum(source) : null;
+				Migration m = new Migration(null, f, checksum);
+				m.setScriptSource(source);
+				migs.add(m);
+			}
+		}
+		else {
+			log.info("ignored file (unknown extension): "+f);
+		}
+	}
+
+	static long computeChecksum(ScriptSource source) throws IOException {
+		try (InputStream is = source.openStream()) {
+			return ChecksumUtils.getChecksumCRC32(is);
+		}
+	}
+
+	static void parseVersionedMigration(ScriptSource source, boolean getChecksum, String labelPrefix, List<Migration> migs) throws IOException {
+		String f = source.getName();
 		int idx = f.indexOf('_');
 		if(idx > 0) {
 			String strVersion = f.substring(0, idx);
@@ -174,9 +351,9 @@ public class MigrationIO {
 				log.info("ignored "+labelPrefix+"file (invalid version: ["+strVersion+"]): "+f);
 				return;
 			}
-			Long checksum = getChecksum ? ChecksumUtils.getChecksumCRC32(file) : null;
+			Long checksum = getChecksum ? computeChecksum(source) : null;
 			Migration m = new Migration(strVersion, f, checksum);
-			m.setScriptSource(ScriptSource.of(file));
+			m.setScriptSource(source);
 			migs.add(m);
 			//log.info("migration file: "+f+" ; mig: "+m);
 		}
