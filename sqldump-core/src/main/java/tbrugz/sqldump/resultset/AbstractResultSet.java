@@ -23,6 +23,8 @@ import java.util.Calendar;
 import java.util.Map;
 
 public abstract class AbstractResultSet implements ResultSet {
+
+	protected boolean lastWasNull = false;
 	
 	@Override
 	public <T> T unwrap(Class<T> iface) throws SQLException {
@@ -46,7 +48,7 @@ public abstract class AbstractResultSet implements ResultSet {
 
 	@Override
 	public boolean wasNull() throws SQLException {
-		return false;
+		return lastWasNull;
 	}
 
 	@Override

@@ -141,12 +141,15 @@ public class CellSetResultSetAdapter extends AbstractResultSet implements Result
 	@Override
 	public Object getObject(int columnIndex) throws SQLException {
 		//log.info("getObject: "+columnIndex +" "+ colsFromRowAxis); 
+		Object val;
 		if(columnIndex <= colsFromRowAxis) {
 			//Hierarchy hier = rowAxis.getAxisMetaData().getHierarchies().get(columnIndex-1);
 			//List<Member> members = rowAxis.getPositions().get(position).getMembers();
 			//log.info("members["+position+";"+columnIndex+"]: "+members);
 			Member member = rowAxis.getPositions().get(position).getMembers().get(columnIndex-1);
-			return member.getCaption();
+			val = member.getCaption();
+			lastWasNull = (val == null);
+			return val;
 		}
 		Position rowP = rowAxis.getPositions().get(position);
 		int rowOrdinal = rowP.getOrdinal();
@@ -155,13 +158,15 @@ public class CellSetResultSetAdapter extends AbstractResultSet implements Result
 		
 		try {
 			Cell c = cellset.getCell(colP, rowP);
-			return c.getValue();
+			val = c.getValue();
 		}
 		catch(IndexOutOfBoundsException e) {
 			log.warn("error["+rowOrdinal+"/"+colOrdinal+"]: "+e);
-			return null;
+			val = null;
 			//return rowOrdinal+"/"+colOrdinal;
 		}
+		lastWasNull = (val == null);
+		return val;
 	}
 	
 	@Override

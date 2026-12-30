@@ -215,7 +215,7 @@ public class BaseResultSetCollectionAdapter<E extends Object> extends AbstractRe
 			}
 			
 			if(m.getDeclaringClass().isAssignableFrom(currentElement.getClass())) {
-				return m.invoke(currentElement, (Object[]) null);
+				ret = m.invoke(currentElement, (Object[]) null);
 			}
 			else {
 				//log.debug("Element '"+currentElement+"' (of type "+currentElement.getClass().getSimpleName()+") not of type "+m.getDeclaringClass().getSimpleName()+" [method = "+m.getName()+"]");
@@ -233,6 +233,7 @@ public class BaseResultSetCollectionAdapter<E extends Object> extends AbstractRe
 			//e.printStackTrace();
 			//throw e;
 		}
+		lastWasNull = (ret == null);
 		return ret;
 	}
 	
@@ -240,7 +241,10 @@ public class BaseResultSetCollectionAdapter<E extends Object> extends AbstractRe
 	public Object getObject(String columnLabel) throws SQLException {
 		int index = columnNames.indexOf(columnLabel) + 1;
 		//log.info("colnames: "+columnNames+" / label: "+columnLabel+" / index: "+index);
-		if(index==0) { return null; }
+		if(index==0) {
+			lastWasNull = true;
+			return null;
+		}
 		return getObject(index);
 	}
 
@@ -259,6 +263,24 @@ public class BaseResultSetCollectionAdapter<E extends Object> extends AbstractRe
 		return objectToString(getObject(columnLabel));
 	}
 	
+	@Override
+	public boolean getBoolean(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		if(o instanceof Boolean) {
+			return ((Boolean) o).booleanValue();
+		}
+		return super.getBoolean(columnIndex);
+	}
+
+	@Override
+	public boolean getBoolean(String columnLabel) throws SQLException {
+		Object o = getObject(columnLabel);
+		if(o instanceof Boolean) {
+			return ((Boolean) o).booleanValue();
+		}
+		return super.getBoolean(columnLabel);
+	}
+
 	@Override
 	public int getInt(int columnIndex) throws SQLException {
 		Object o = getObject(columnIndex);

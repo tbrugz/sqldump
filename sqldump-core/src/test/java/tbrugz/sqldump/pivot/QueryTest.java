@@ -422,8 +422,8 @@ public class QueryTest {
 		String expected = "<table class=\"datadump\">\r\n"
 		+ "	<tr colname=\"B\" measuresrow=\"true\"><th class=\"blank\" dimoncol=\"true\"/><th>false</th><th>false</th><th>true</th><th>true</th></tr>\r\n"
 		+ "	<tr colname=\"C\" measuresrow=\"true\"><th dimoncol=\"true\" measure=\"true\">A</th><th>false</th><th>true</th><th>false</th><th>true</th></tr>\r\n"
-		+ "	<tr><td dimoncol=\"true\">false</td><td>false</td><td>false</td><td>false</td><td>false</td></tr>\r\n"
-		+ "	<tr><td dimoncol=\"true\">false</td><td>false</td><td>false</td><td>false</td><td>false</td></tr>\r\n"
+		+ "	<tr><td dimoncol=\"true\">false</td><td>false</td><td>true</td><td>true</td><td>true</td></tr>\r\n"
+		+ "	<tr><td dimoncol=\"true\">true</td><td>true</td><td>true</td><td>true</td><td>true</td></tr>\r\n"
 		+ "</table>";
 		Assert.assertEquals(DataDumpTest.normalizeHtml( expected ), DataDumpTest.normalizeHtml( content ));
 	}

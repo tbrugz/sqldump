@@ -185,42 +185,43 @@ public class SQLUtils {
 				}
 				//log.info("obj/resultset: "+rs.getObject(i));
 			}
-			else {
-
-			value = rs.getString(i);
-			if(value==null) {}
 			else if(coltype.equals(String.class)) {
-				//value = rs.getString(i);
-				//do nothing (value already setted)
+				value = rs.getString(i);
 			}
-			else if(coltype.equals(Integer.class)) {
-				value = rs.getDouble(i);
-				Double dValue = (Double) value;
-				if(isInt(dValue)) {
-					//log.warn("long type: "+i+"/"+coltype+"/"+rs.getLong(i)+"/"+rs.getDouble(i));
-					value = rs.getLong(i);
+			else if(coltype.equals(Integer.class) || coltype.equals(Double.class)) {
+				double dValue = rs.getDouble(i);
+				if(!rs.wasNull()) {
+					if(!Double.isNaN(dValue) && !Double.isInfinite(dValue)) {
+						if(Math.abs(dValue) < (1L << 53)) {
+							if(isInt(dValue)) {
+								value = Long.valueOf((long) dValue);
+							}
+							else {
+								value = dValue;
+							}
+						}
+						else if(coltype.equals(Integer.class) && dValue >= (double) Long.MIN_VALUE && dValue <= (double) Long.MAX_VALUE) {
+							// |dValue| >= 2^53: fall back to getLong to preserve full 64-bit integer precision
+							value = rs.getLong(i);
+						}
+						else {
+							value = dValue;
+						}
+					}
+					else {
+						value = dValue;
+					}
 				}
-				else { 
-					//log.warn("double type: "+i+"/"+coltype+"/"+rs.getDouble(i));
-					//value = rs.getDouble(i); //no need for doing again
-				}
-			}
-			else if(coltype.equals(Double.class)) {
-				value = rs.getDouble(i);
-				Double dValue = (Double) value;
-				if(isInt(dValue)) {
-					//log.warn("long type: "+i+"/"+coltype+"/"+rs.getLong(i));
-					value = rs.getLong(i);
-				}
-				else { value = rs.getDouble(i); }
-				//log.info("double type ["+i+"/"+coltype+"]: value = "+value);
 			}
 			else if(coltype.equals(Date.class)) {
 				value = rs.getTimestamp(i);
 				//XXX value = rs.getDate(i) //?
 			}
 			else if(coltype.equals(Boolean.class)) {
-				value = rs.getBoolean(i);
+				boolean bValue = rs.getBoolean(i);
+				if(!rs.wasNull()) {
+					value = bValue;
+				}
 			}
 			else if(coltype.equals(Object.class)) {
 				value = rs.getObject(i);
@@ -245,12 +246,7 @@ public class SQLUtils {
 			else {
 				//XXX: show log.warn on 1st time only?
 				log.warn("getRow: unknown type ["+coltype+"], defaulting to "+(defaultTypeIsString?"String":"Object"));
-				if(!defaultTypeIsString) {
-					value = rs.getObject(i);
-				}
-				//value = rs.getString(i); // no need to get value again
-			}
-			
+				value = defaultTypeIsString ? rs.getString(i) : rs.getObject(i);
 			}
 			
 			}

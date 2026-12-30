@@ -342,9 +342,9 @@ public class InformationSchemaFeatures extends DefaultDBMSFeatures {
 			Sequence s = new Sequence();
 			s.setSchemaName( schemaPattern );
 			s.setName( rs.getString(1) );
-			String minvalueStr = rs.getString(2);
-			if(minvalueStr!=null) {
-				s.setMinValue(rs.getLong(2));
+			long minVal = rs.getLong(2);
+			if(!rs.wasNull()) {
+				s.setMinValue(minVal);
 			}
 			s.setIncrementBy(1); //rs.getLong(3);
 			//s.lastNumber = rs.getLong(4);

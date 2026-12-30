@@ -1073,6 +1073,11 @@ public class PivotResultSet extends AbstractResultSet {
 		return ret;
 	}
 	
+	private Object trackNull(Object val) {
+		lastWasNull = (val == null);
+		return val;
+	}
+
 	@Override
 	public Object getObject(String columnLabel) throws SQLException {
 		//log.info("getObject: "+columnLabel);
@@ -1084,20 +1089,20 @@ public class PivotResultSet extends AbstractResultSet {
 			//XXXdone: return non-string values for non-pivot columns?
 			if(!showMeasuresInColumns && showMeasuresFirst) {
 				//log.debug("getObject[non-pivot1]: "+columnLabel+" [nonPivotKey:"+index+"] : "+Arrays.asList( currentNonPivotKey.values )+ " ::: "+currentNonPivotKey.values[index+1]);
-				return currentNonPivotKey.values[index+1];
+				return trackNull(currentNonPivotKey.values[index+1]);
 			}
 			//log.debug("getObject[non-pivot]: "+columnLabel+" [nonPivotKey:"+index+"] : "+currentNonPivotKey.values[index]+" / "+Arrays.asList( currentNonPivotKey.values )+ " ::: "+currentNonPivotKey.values[index]);
-			return currentNonPivotKey.values[index];
+			return trackNull(currentNonPivotKey.values[index]);
 		}
 		
 		// measures column?
 		if((!showMeasuresInColumns) && MEASURES_COLNAME.equals(columnLabel)) {
 			if(showMeasuresFirst) {
-				if(measureCols.size()==0) { return null; }
-				return measureCols.get(position/(nonPivotKeyValues.size()/measureCols.size()) );
+				if(measureCols.size()==0) { return trackNull(null); }
+				return trackNull(measureCols.get(position/(nonPivotKeyValues.size()/measureCols.size()) ));
 			}
 			else {
-				return measureCols.get(position%measureCols.size());
+				return trackNull(measureCols.get(position%measureCols.size()));
 			}
 		}
 		
@@ -1214,7 +1219,7 @@ public class PivotResultSet extends AbstractResultSet {
 		}*/
 		if(key1!=null) {
 			Object value = valuesByKey.get(key1);
-			return value;
+			return trackNull(value);
 		}
 		
 		throw new SQLException("unknown column: '"+columnLabel+"'");
@@ -1296,6 +1301,26 @@ public class PivotResultSet extends AbstractResultSet {
 		return null;
 	}
 	
+	static boolean getBooleanValue(Object o) {
+		if(o==null) { return false; }
+		if(o instanceof Boolean) {
+			return ((Boolean)o).booleanValue();
+		}
+		return Boolean.parseBoolean(o.toString());
+	}
+
+	@Override
+	public boolean getBoolean(String columnLabel) throws SQLException {
+		Object o = getObject(columnLabel);
+		return getBooleanValue(o);
+	}
+
+	@Override
+	public boolean getBoolean(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		return getBooleanValue(o);
+	}
+
 	@Override
 	public double getDouble(String columnLabel) throws SQLException {
 		Object o = getObject(columnLabel);

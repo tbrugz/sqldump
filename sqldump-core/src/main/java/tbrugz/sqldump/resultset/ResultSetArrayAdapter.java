@@ -102,22 +102,28 @@ public class ResultSetArrayAdapter extends AbstractNavigationalResultSet {
 	
 	@Override
 	public Object getObject(int columnIndex) throws SQLException {
+		Object o;
 		if(withIndexColumn) {
-			if(columnIndex==1) return position;
-			if(columnIndex==2) return arr[position];
+			if(columnIndex==1) { o = position; }
+			else if(columnIndex==2) { o = arr[position]; }
+			else { throw new IndexOutOfBoundsException("Index out of bounds: "+columnIndex+" [colCount=2]"); }
 		}
-		if(columnIndex==1) return arr[position];
-		throw new IndexOutOfBoundsException("Index out of bounds: "+columnIndex+" [colCount="+(withIndexColumn?2:1)+"]");
+		else if(columnIndex==1) { o = arr[position]; }
+		else { throw new IndexOutOfBoundsException("Index out of bounds: "+columnIndex+" [colCount=1]"); }
+		lastWasNull = (o == null);
+		return o;
 	}
 	
 	@Override
 	public String getString(int columnIndex) throws SQLException {
-		return String.valueOf(getObject(columnIndex));
+		Object o = getObject(columnIndex);
+		return o == null ? null : String.valueOf(o);
 	}
 
 	@Override
 	public double getDouble(int columnIndex) throws SQLException {
 		Object o = getObject(columnIndex);
+		if(o == null) { return 0d; }
 		if(o instanceof Number) {
 			return ((Number) o).doubleValue();
 		}
@@ -128,6 +134,7 @@ public class ResultSetArrayAdapter extends AbstractNavigationalResultSet {
 	@Override
 	public int getInt(int columnIndex) throws SQLException {
 		Object o = getObject(columnIndex);
+		if(o == null) { return 0; }
 		if(o instanceof Number) {
 			return ((Number) o).intValue();
 		}
@@ -138,6 +145,7 @@ public class ResultSetArrayAdapter extends AbstractNavigationalResultSet {
 	@Override
 	public long getLong(int columnIndex) throws SQLException {
 		Object o = getObject(columnIndex);
+		if(o == null) { return 0L; }
 		if(o instanceof Number) {
 			return ((Number) o).longValue();
 		}
@@ -148,6 +156,7 @@ public class ResultSetArrayAdapter extends AbstractNavigationalResultSet {
 	@Override
 	public boolean getBoolean(int columnIndex) throws SQLException {
 		Object o = getObject(columnIndex);
+		if(o == null) { return false; }
 		if(o instanceof Boolean) {
 			return ((Boolean) o).booleanValue();
 		}
