@@ -23,6 +23,12 @@ public class MigrationIO {
 	public static final String UNDO_SUFFIX_SQL = ".down.sql";
 	public static final String UNDO_SUFFIX_PROPERTIES = ".down.properties";
 
+	public enum MigrationType {
+		VERSIONED,
+		REPEATABLE,
+		UNDO,
+	}
+
 	private MigrationIO() {}
 
 	public static boolean isUndoScript(String filename) {
@@ -35,17 +41,29 @@ public class MigrationIO {
 		Arrays.sort(files);
 		return files;
 	}*/
-	
-	public static List<Migration> listMigrations(File dir, boolean splitVersion, boolean getChecksum) throws FileNotFoundException, IOException {
-		return listMigrations(Collections.singletonList(dir), splitVersion, getChecksum, false);
+
+	public static List<Migration> listVersionedMigrations(File dir, boolean getChecksum) throws FileNotFoundException, IOException {
+		return listVersionedMigrations(Collections.singletonList(dir), getChecksum, false);
 	}
 
-	public static List<Migration> listMigrations(File dir, boolean splitVersion, boolean getChecksum, boolean recursive) throws FileNotFoundException, IOException {
-		return listMigrations(Collections.singletonList(dir), splitVersion, getChecksum, recursive);
+	public static List<Migration> listVersionedMigrations(File dir, boolean getChecksum, boolean recursive) throws FileNotFoundException, IOException {
+		return listVersionedMigrations(Collections.singletonList(dir), getChecksum, recursive);
 	}
 
-	public static List<Migration> listMigrations(List<File> dirs, boolean splitVersion, boolean getChecksum, boolean recursive) throws FileNotFoundException, IOException {
-		return listMigrationsInternal(dirs, splitVersion, getChecksum, recursive, false);
+	public static List<Migration> listVersionedMigrations(List<File> dirs, boolean getChecksum, boolean recursive) throws FileNotFoundException, IOException {
+		return listMigrations(dirs, MigrationType.VERSIONED, getChecksum, recursive);
+	}
+
+	public static List<Migration> listRepeatableMigrations(File dir, boolean getChecksum) throws FileNotFoundException, IOException {
+		return listRepeatableMigrations(Collections.singletonList(dir), getChecksum, false);
+	}
+
+	public static List<Migration> listRepeatableMigrations(File dir, boolean getChecksum, boolean recursive) throws FileNotFoundException, IOException {
+		return listRepeatableMigrations(Collections.singletonList(dir), getChecksum, recursive);
+	}
+
+	public static List<Migration> listRepeatableMigrations(List<File> dirs, boolean getChecksum, boolean recursive) throws FileNotFoundException, IOException {
+		return listMigrations(dirs, MigrationType.REPEATABLE, getChecksum, recursive);
 	}
 
 	public static List<Migration> listUndoMigrations(File dir, boolean getChecksum) throws FileNotFoundException, IOException {
@@ -57,7 +75,21 @@ public class MigrationIO {
 	}
 
 	public static List<Migration> listUndoMigrations(List<File> dirs, boolean getChecksum, boolean recursive) throws FileNotFoundException, IOException {
-		return listMigrationsInternal(dirs, true, getChecksum, recursive, true);
+		return listMigrations(dirs, MigrationType.UNDO, getChecksum, recursive);
+	}
+
+	public static List<Migration> listMigrations(List<File> dirs, MigrationType type, boolean getChecksum, boolean recursive) throws FileNotFoundException, IOException {
+		List<Migration> migs = new ArrayList<>();
+		Set<Path> visitedDirs = new HashSet<>();
+		for(File dir: dirs) {
+			if(!dir.isDirectory()) {
+				String message = "path '"+dir+"' is not a directory";
+				log.error(message);
+				throw new IllegalArgumentException(message);
+			}
+			scanDirectory(dir, type, getChecksum, recursive, visitedDirs, migs);
+		}
+		return migs;
 	}
 
 	static Path resolveDirPath(File dir) {
@@ -69,21 +101,7 @@ public class MigrationIO {
 		}
 	}
 
-	static List<Migration> listMigrationsInternal(List<File> dirs, boolean splitVersion, boolean getChecksum, boolean recursive, boolean undoOnly) throws FileNotFoundException, IOException {
-		List<Migration> migs = new ArrayList<>();
-		Set<Path> visitedDirs = new HashSet<>();
-		for(File dir: dirs) {
-			if(!dir.isDirectory()) {
-				String message = "path '"+dir+"' is not a directory";
-				log.error(message);
-				throw new IllegalArgumentException(message);
-			}
-			scanDirectory(dir, splitVersion, getChecksum, recursive, undoOnly, visitedDirs, migs);
-		}
-		return migs;
-	}
-
-	static void scanDirectory(File dir, boolean splitVersion, boolean getChecksum, boolean recursive, boolean undoOnly,
+	static void scanDirectory(File dir, MigrationType type, boolean getChecksum, boolean recursive,
 			Set<Path> visitedDirs, List<Migration> migs) throws IOException {
 		Path dirPath = resolveDirPath(dir);
 		if(!visitedDirs.add(dirPath)) {
@@ -107,69 +125,33 @@ public class MigrationIO {
 					log.debug("ignored (special/hidden) directory: "+f);
 				}
 				else {
-					scanDirectory(file, splitVersion, getChecksum, recursive, undoOnly, visitedDirs, migs);
+					scanDirectory(file, type, getChecksum, recursive, visitedDirs, migs);
 				}
 			}
 			else if(f.startsWith(".") || f.startsWith("_")) {
 				log.debug("ignored (special/hidden) file: "+f);
 			}
-			else if(undoOnly) {
+			else if(type == MigrationType.UNDO) {
 				if(!isUndoScript(f)) {
 					log.debug("ignored non-undo file: "+f);
 					continue;
 				}
-				Long checksum = getChecksum ? ChecksumUtils.getChecksumCRC32(file) : null;
-				int idx = f.indexOf('_');
-				if(idx > 0) {
-					String strVersion = f.substring(0, idx);
-					if(!DotVersion.isValidVersion(strVersion)) {
-						log.info("ignored undo file (invalid version: ["+strVersion+"]): "+f);
-						continue;
-					}
-					Migration m = new Migration(strVersion, f, checksum);
-					m.setScriptSource(ScriptSource.of(file));
-					migs.add(m);
-				}
-				else {
-					log.info("ignored undo file (no version): "+f);
-				}
+				parseVersionedMigration(file, f, getChecksum, "undo ", migs);
 			}
 			else if(f.endsWith(".sql") || f.endsWith(".properties")) {
-				if(splitVersion && isUndoScript(f)) {
-					log.debug("ignored undo script: "+f);
-					continue;
-				}
 				// '.sql' - sql script
 				// '.properties' - import (csv, xls, ...)
 				//XXX: .diff.xml, .diff.json
 				//log.info("file: "+f);
-				Long checksum = null;
-				if(getChecksum) {
-					checksum = ChecksumUtils.getChecksumCRC32(file);
-				}
-				if(splitVersion) {
-					int idx = f.indexOf('_');
-					if(idx > 0) {
-						String strVersion = f.substring(0, idx);
-						//DotVersion dv = DotVersion.getDotVersion(strVersion);
-						//String rest = f.substring(idx+1);
-						if(!DotVersion.isValidVersion(strVersion)) {
-							//log.warn("not a valid version: "+strVersion+" [file: "+f+"]");
-							log.info("ignored file (invalid version: ["+strVersion+"]): "+f);
-							continue;
-						}
-						Migration m = new Migration(strVersion, f, checksum);
-						m.setScriptSource(ScriptSource.of(file));
-						migs.add(m);
-						//log.info("migration file: "+f+" ; mig: "+m);
+				if(type == MigrationType.VERSIONED) {
+					if(isUndoScript(f)) {
+						log.debug("ignored undo script: "+f);
+						continue;
 					}
-					else {
-						// repeatable?
-						//log.info("repeatable migration file? file: "+f);
-						log.info("ignored file (no version): "+f);
-					}
+					parseVersionedMigration(file, f, getChecksum, "", migs);
 				}
 				else {
+					Long checksum = getChecksum ? ChecksumUtils.getChecksumCRC32(file) : null;
 					Migration m = new Migration(null, f, checksum);
 					m.setScriptSource(ScriptSource.of(file));
 					migs.add(m);
@@ -178,6 +160,30 @@ public class MigrationIO {
 			else {
 				log.info("ignored file (unknown extension): "+f);
 			}
+		}
+	}
+
+	static void parseVersionedMigration(File file, String f, boolean getChecksum, String labelPrefix, List<Migration> migs) throws IOException {
+		int idx = f.indexOf('_');
+		if(idx > 0) {
+			String strVersion = f.substring(0, idx);
+			//DotVersion dv = DotVersion.getDotVersion(strVersion);
+			//String rest = f.substring(idx+1);
+			if(!DotVersion.isValidVersion(strVersion)) {
+				//log.warn("not a valid version: "+strVersion+" [file: "+f+"]");
+				log.info("ignored "+labelPrefix+"file (invalid version: ["+strVersion+"]): "+f);
+				return;
+			}
+			Long checksum = getChecksum ? ChecksumUtils.getChecksumCRC32(file) : null;
+			Migration m = new Migration(strVersion, f, checksum);
+			m.setScriptSource(ScriptSource.of(file));
+			migs.add(m);
+			//log.info("migration file: "+f+" ; mig: "+m);
+		}
+		else {
+			// repeatable?
+			//log.info("repeatable migration file? file: "+f);
+			log.info("ignored "+labelPrefix+"file (no version): "+f);
 		}
 	}
 

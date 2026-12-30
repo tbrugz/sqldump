@@ -351,7 +351,7 @@ public class SqlMigrate extends BaseExecutor {
 
 	List<Migration> listFsVersionedMigrations(boolean getChecksum) throws FileNotFoundException, IOException {
 		log.info("grabbing fs migrations from: "+versionedMigrationsDirs+(migrationsDirRecursive?" [recursive]":""));
-		return MigrationIO.listMigrations(toFileList(versionedMigrationsDirs), true, getChecksum, migrationsDirRecursive);
+		return MigrationIO.listVersionedMigrations(toFileList(versionedMigrationsDirs), getChecksum, migrationsDirRecursive);
 	}
 
 	List<Migration> listFsUndoMigrations(boolean getChecksum) throws FileNotFoundException, IOException {
@@ -360,7 +360,7 @@ public class SqlMigrate extends BaseExecutor {
 
 	List<Migration> listFsRepeatableMigrations(boolean getChecksum) throws FileNotFoundException, IOException {
 		log.info("grabbing fs repeatable migrations from: "+repeatableMigrationsDirs+(repeatableMigrationsDirRecursive?" [recursive]":""));
-		return MigrationIO.listMigrations(toFileList(repeatableMigrationsDirs), false, getChecksum, repeatableMigrationsDirRecursive);
+		return MigrationIO.listRepeatableMigrations(toFileList(repeatableMigrationsDirs), getChecksum, repeatableMigrationsDirRecursive);
 	}
 
 	String resolveInstalledBy() {
