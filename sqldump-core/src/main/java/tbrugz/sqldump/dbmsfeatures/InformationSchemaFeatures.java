@@ -283,7 +283,8 @@ public class InformationSchemaFeatures extends DefaultDBMSFeatures {
 			ExecutableParameter ep = new ExecutableParameter();
 			ep.setName(rs.getString(8));
 			ep.setDataType(rs.getString(9));
-			ep.setPosition(rs.getInt(10));
+			int pos = rs.getInt(10);
+			ep.setPosition(rs.wasNull() ? null : pos);
 			
 			// routine may have no parameters
 			if(ep.getName()!=null || ep.getDataType()!=null) {

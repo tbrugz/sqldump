@@ -1120,7 +1120,8 @@ public class JDBCSchemaGrabber extends AbstractModelDumper implements SchemaMode
 		if(nonNullable) {
 			c.setNullable(false);
 		}
-		c.setOrdinalPosition(cols.getInt("ORDINAL_POSITION"));
+		int ordinalPos = cols.getInt("ORDINAL_POSITION");
+		c.setOrdinalPosition(cols.wasNull() ? null : ordinalPos);
 		c.setRemarks(cols.getString("REMARKS"));
 		if(grabColumnIsAutoincrement) {
 			boolean autoInc = false;
@@ -1329,7 +1330,9 @@ public class JDBCSchemaGrabber extends AbstractModelDumper implements SchemaMode
 				idx = new Index();
 				idx.setName(idxName);
 				boolean bNonUnique = indexesrs.getBoolean("NON_UNIQUE");
-				idx.setUnique(!bNonUnique);
+				if(!indexesrs.wasNull()) {
+					idx.setUnique(!bNonUnique);
+				}
 				
 				idx.setSchemaName( indexesrs.getString("TABLE_SCHEM") );
 				idx.setTableName( indexesrs.getString("TABLE_NAME") );
