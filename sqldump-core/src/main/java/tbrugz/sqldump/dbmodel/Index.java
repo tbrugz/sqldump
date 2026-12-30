@@ -60,7 +60,7 @@ public class Index extends DBObject {
 	public String getDefinition(boolean dumpIndexSchemaName, boolean dumpTableSchemaName) {
 		//XXX: add feat.supportsCreateIndexWithoutName() ?
 		return "create "+(unique?"unique ":"")+(type!=null?type.toLowerCase()+" ":"")+"index "+getFinalName(dumpIndexSchemaName)
-			+"\non "+DBObject.getFinalName(getSchemaName(), tableName, dumpTableSchemaName)
+			+"\n\ton "+DBObject.getFinalName(getSchemaName(), tableName, dumpTableSchemaName)
 			+" ("+Utils.join(columns, ", ", SQLIdentifierDecorator.getInstance())+")"
 			+((local!=null && local)?" local":"")
 			+(reverse!=null&&reverse?" reverse":"")

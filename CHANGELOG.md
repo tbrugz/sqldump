@@ -1,5 +1,5 @@
 
-sqldump 0.12 [2025-07-25]
+sqldump 0.12 [2026-07-25]
 ------------
 - CDI: upgrading to **CDI 3.0** (Jakarta EE 9)
 - cdi: updating javax -> jakarta (2.0 -> 3.0.1)
