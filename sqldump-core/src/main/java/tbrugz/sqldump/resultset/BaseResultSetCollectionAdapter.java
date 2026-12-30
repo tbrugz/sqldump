@@ -282,6 +282,42 @@ public class BaseResultSetCollectionAdapter<E extends Object> extends AbstractRe
 	}
 
 	@Override
+	public byte getByte(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		if(o instanceof Number) {
+			return ((Number) o).byteValue();
+		}
+		return super.getByte(columnIndex);
+	}
+
+	@Override
+	public byte getByte(String columnLabel) throws SQLException {
+		Object o = getObject(columnLabel);
+		if(o instanceof Number) {
+			return ((Number) o).byteValue();
+		}
+		return super.getByte(columnLabel);
+	}
+
+	@Override
+	public short getShort(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		if(o instanceof Number) {
+			return ((Number) o).shortValue();
+		}
+		return super.getShort(columnIndex);
+	}
+
+	@Override
+	public short getShort(String columnLabel) throws SQLException {
+		Object o = getObject(columnLabel);
+		if(o instanceof Number) {
+			return ((Number) o).shortValue();
+		}
+		return super.getShort(columnLabel);
+	}
+
+	@Override
 	public int getInt(int columnIndex) throws SQLException {
 		Object o = getObject(columnIndex);
 		if(o instanceof Number) {
@@ -352,6 +388,54 @@ public class BaseResultSetCollectionAdapter<E extends Object> extends AbstractRe
 			return ((Number) o).doubleValue();
 		}
 		return super.getDouble(columnLabel);
+	}
+
+	@Override
+	public java.sql.Date getDate(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		if(o instanceof java.sql.Date) {
+			return (java.sql.Date) o;
+		}
+		if(o instanceof java.util.Date) {
+			return new java.sql.Date(((java.util.Date) o).getTime());
+		}
+		return super.getDate(columnIndex);
+	}
+
+	@Override
+	public java.sql.Date getDate(String columnLabel) throws SQLException {
+		Object o = getObject(columnLabel);
+		if(o instanceof java.sql.Date) {
+			return (java.sql.Date) o;
+		}
+		if(o instanceof java.util.Date) {
+			return new java.sql.Date(((java.util.Date) o).getTime());
+		}
+		return super.getDate(columnLabel);
+	}
+
+	@Override
+	public java.sql.Timestamp getTimestamp(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		if(o instanceof java.sql.Timestamp) {
+			return (java.sql.Timestamp) o;
+		}
+		if(o instanceof java.util.Date) {
+			return new java.sql.Timestamp(((java.util.Date) o).getTime());
+		}
+		return super.getTimestamp(columnIndex);
+	}
+
+	@Override
+	public java.sql.Timestamp getTimestamp(String columnLabel) throws SQLException {
+		Object o = getObject(columnLabel);
+		if(o instanceof java.sql.Timestamp) {
+			return (java.sql.Timestamp) o;
+		}
+		if(o instanceof java.util.Date) {
+			return new java.sql.Timestamp(((java.util.Date) o).getTime());
+		}
+		return super.getTimestamp(columnLabel);
 	}
 	
 }

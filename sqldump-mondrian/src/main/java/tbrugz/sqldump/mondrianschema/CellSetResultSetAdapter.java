@@ -170,6 +170,22 @@ public class CellSetResultSetAdapter extends AbstractResultSet implements Result
 	}
 	
 	@Override
+	public int findColumn(String columnLabel) throws SQLException {
+		int colCount = metadata.getColumnCount();
+		for(int i=1; i<=colCount; i++) {
+			if(columnLabel.equals(metadata.getColumnLabel(i))) {
+				return i;
+			}
+		}
+		throw new SQLException("unknown column: '"+columnLabel+"'");
+	}
+
+	@Override
+	public Object getObject(String columnLabel) throws SQLException {
+		return getObject(findColumn(columnLabel));
+	}
+
+	@Override
 	public String getString(String columnLabel) throws SQLException {
 		Object o = getObject(columnLabel);
 		if(o==null) { return null; }
@@ -181,6 +197,90 @@ public class CellSetResultSetAdapter extends AbstractResultSet implements Result
 		Object o = getObject(columnIndex);
 		if(o==null) { return null; }
 		return String.valueOf(o);
+	}
+
+	@Override
+	public boolean getBoolean(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		if(o instanceof Boolean) { return ((Boolean) o).booleanValue(); }
+		return false;
+	}
+
+	@Override
+	public boolean getBoolean(String columnLabel) throws SQLException {
+		return getBoolean(findColumn(columnLabel));
+	}
+
+	@Override
+	public byte getByte(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		if(o instanceof Number) { return ((Number) o).byteValue(); }
+		return 0;
+	}
+
+	@Override
+	public byte getByte(String columnLabel) throws SQLException {
+		return getByte(findColumn(columnLabel));
+	}
+
+	@Override
+	public short getShort(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		if(o instanceof Number) { return ((Number) o).shortValue(); }
+		return 0;
+	}
+
+	@Override
+	public short getShort(String columnLabel) throws SQLException {
+		return getShort(findColumn(columnLabel));
+	}
+
+	@Override
+	public int getInt(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		if(o instanceof Number) { return ((Number) o).intValue(); }
+		return 0;
+	}
+
+	@Override
+	public int getInt(String columnLabel) throws SQLException {
+		return getInt(findColumn(columnLabel));
+	}
+
+	@Override
+	public long getLong(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		if(o instanceof Number) { return ((Number) o).longValue(); }
+		return 0L;
+	}
+
+	@Override
+	public long getLong(String columnLabel) throws SQLException {
+		return getLong(findColumn(columnLabel));
+	}
+
+	@Override
+	public float getFloat(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		if(o instanceof Number) { return ((Number) o).floatValue(); }
+		return 0f;
+	}
+
+	@Override
+	public float getFloat(String columnLabel) throws SQLException {
+		return getFloat(findColumn(columnLabel));
+	}
+
+	@Override
+	public double getDouble(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		if(o instanceof Number) { return ((Number) o).doubleValue(); }
+		return 0d;
+	}
+
+	@Override
+	public double getDouble(String columnLabel) throws SQLException {
+		return getDouble(findColumn(columnLabel));
 	}
 	
 }

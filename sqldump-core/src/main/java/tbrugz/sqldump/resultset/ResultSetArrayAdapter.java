@@ -13,6 +13,8 @@ import org.apache.commons.logging.LogFactory;
 public class ResultSetArrayAdapter extends AbstractNavigationalResultSet {
 	
 	private static final Log log = LogFactory.getLog(ResultSetArrayAdapter.class);
+
+	static final String INDEX_COLNAME = "index";
 	
 	public static class ResultSetArrayMetaData extends AbstractResultSetMetaData {
 		final boolean withIndexColumn;
@@ -22,7 +24,7 @@ public class ResultSetArrayAdapter extends AbstractNavigationalResultSet {
 		public ResultSetArrayMetaData(boolean withIndexColumn, String columnName, Class<?> columnType) {
 			this.withIndexColumn = withIndexColumn;
 			if(withIndexColumn) {
-				colNames.add("index");
+				colNames.add(INDEX_COLNAME);
 				colTypes.add(Types.INTEGER);
 			}
 			colNames.add(columnName);
@@ -115,9 +117,31 @@ public class ResultSetArrayAdapter extends AbstractNavigationalResultSet {
 	}
 	
 	@Override
+	public int findColumn(String columnLabel) throws SQLException {
+		if(withIndexColumn) {
+			if(INDEX_COLNAME.equals(columnLabel)) { return 1; }
+			if(columnName.equals(columnLabel)) { return 2; }
+		}
+		else if(columnName.equals(columnLabel)) {
+			return 1;
+		}
+		throw new SQLException("unknown column: '"+columnLabel+"'");
+	}
+
+	@Override
+	public Object getObject(String columnLabel) throws SQLException {
+		return getObject(findColumn(columnLabel));
+	}
+
+	@Override
 	public String getString(int columnIndex) throws SQLException {
 		Object o = getObject(columnIndex);
 		return o == null ? null : String.valueOf(o);
+	}
+
+	@Override
+	public String getString(String columnLabel) throws SQLException {
+		return getString(findColumn(columnLabel));
 	}
 
 	@Override
@@ -130,6 +154,26 @@ public class ResultSetArrayAdapter extends AbstractNavigationalResultSet {
 		//return Double.NaN;
 		throw new SQLException("not a double: "+o);
 	}
+
+	@Override
+	public double getDouble(String columnLabel) throws SQLException {
+		return getDouble(findColumn(columnLabel));
+	}
+
+	@Override
+	public float getFloat(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		if(o == null) { return 0f; }
+		if(o instanceof Number) {
+			return ((Number) o).floatValue();
+		}
+		throw new SQLException("not a float: "+o);
+	}
+
+	@Override
+	public float getFloat(String columnLabel) throws SQLException {
+		return getFloat(findColumn(columnLabel));
+	}
 	
 	@Override
 	public int getInt(int columnIndex) throws SQLException {
@@ -140,6 +184,41 @@ public class ResultSetArrayAdapter extends AbstractNavigationalResultSet {
 		}
 		//return Integer.MIN_VALUE;
 		throw new SQLException("not an int: "+o);
+	}
+
+	@Override
+	public int getInt(String columnLabel) throws SQLException {
+		return getInt(findColumn(columnLabel));
+	}
+
+	@Override
+	public short getShort(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		if(o == null) { return 0; }
+		if(o instanceof Number) {
+			return ((Number) o).shortValue();
+		}
+		throw new SQLException("not a short: "+o);
+	}
+
+	@Override
+	public short getShort(String columnLabel) throws SQLException {
+		return getShort(findColumn(columnLabel));
+	}
+
+	@Override
+	public byte getByte(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		if(o == null) { return 0; }
+		if(o instanceof Number) {
+			return ((Number) o).byteValue();
+		}
+		throw new SQLException("not a byte: "+o);
+	}
+
+	@Override
+	public byte getByte(String columnLabel) throws SQLException {
+		return getByte(findColumn(columnLabel));
 	}
 	
 	@Override
@@ -152,6 +231,11 @@ public class ResultSetArrayAdapter extends AbstractNavigationalResultSet {
 		//return Long.MIN_VALUE;
 		throw new SQLException("not a long: "+o);
 	}
+
+	@Override
+	public long getLong(String columnLabel) throws SQLException {
+		return getLong(findColumn(columnLabel));
+	}
 	
 	@Override
 	public boolean getBoolean(int columnIndex) throws SQLException {
@@ -162,6 +246,11 @@ public class ResultSetArrayAdapter extends AbstractNavigationalResultSet {
 		}
 		//return false;
 		throw new SQLException("not a boolean: "+o);
+	}
+
+	@Override
+	public boolean getBoolean(String columnLabel) throws SQLException {
+		return getBoolean(findColumn(columnLabel));
 	}
 
 	// --- AbstractNavigationalResultSet ---

@@ -1357,11 +1357,41 @@ public class PivotResultSet extends AbstractResultSet {
 		return getIntValue(o);
 	}
 	
-	//public short getShort(int columnIndex) throws SQLException;
+	@Override
+	public short getShort(String columnLabel) throws SQLException {
+		Object o = getObject(columnLabel);
+		return (short) getIntValue(o);
+	}
+
+	@Override
+	public short getShort(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		return (short) getIntValue(o);
+	}
 	
-	//public byte getByte(int columnIndex) throws SQLException;
+	@Override
+	public byte getByte(String columnLabel) throws SQLException {
+		Object o = getObject(columnLabel);
+		return (byte) getIntValue(o);
+	}
+
+	@Override
+	public byte getByte(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		return (byte) getIntValue(o);
+	}
 	
-	//public float getFloat(int columnIndex) throws SQLException;
+	@Override
+	public float getFloat(String columnLabel) throws SQLException {
+		Object o = getObject(columnLabel);
+		return (float) getDoubleValue(o);
+	}
+
+	@Override
+	public float getFloat(int columnIndex) throws SQLException {
+		Object o = getObject(columnIndex);
+		return (float) getDoubleValue(o);
+	}
 	
 	@Override
 	public java.sql.Date getDate(int columnIndex) throws SQLException {
@@ -1372,8 +1402,24 @@ public class PivotResultSet extends AbstractResultSet {
 	}
 
 	@Override
+	public java.sql.Date getDate(String columnLabel) throws SQLException {
+		Object o = getObject(columnLabel);
+		Date d = getDate(o);
+		if(d==null) { return null; }
+		return new java.sql.Date( d.getTime() );
+	}
+
+	@Override
 	public Timestamp getTimestamp(int columnIndex) throws SQLException {
 		Object o = getObject(columnIndex);
+		Date d = getDate(o);
+		if(d==null) { return null; }
+		return new Timestamp( d.getTime() );
+	}
+
+	@Override
+	public Timestamp getTimestamp(String columnLabel) throws SQLException {
+		Object o = getObject(columnLabel);
 		Date d = getDate(o);
 		if(d==null) { return null; }
 		return new Timestamp( d.getTime() );
