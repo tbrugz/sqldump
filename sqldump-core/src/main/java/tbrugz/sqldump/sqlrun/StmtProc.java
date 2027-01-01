@@ -99,7 +99,7 @@ public class StmtProc extends AbstractFailable implements Executor {
 		//FIXedME: SQLStmtTokenizer not working (on big files?)
 		Iterable<String> stmtTokenizer = TokenizerStrategy.getTokenizer(tokenizerStrategy, file, inputEncoding, escapeBackslashedApos, split);
 
-		Writer logerror = null;
+		Writer logerror = null; //getErrorLogHandler(errorLogKey);
 		
 		log.info("file exec: statements from file '"+file+"'...");
 		long urowsTotal = 0;
@@ -136,14 +136,15 @@ public class StmtProc extends AbstractFailable implements Executor {
 					if(!unresolved.isEmpty()) {
 						String message = "unresolved placeholder(s) in file '"+file+"': "+unresolved;
 						if(failOnUnresolvedPlaceholders) {
+							countError++;
+							countExec++;
+							//logError(errorLogKey, stmtStr+";\n");
 							if(logerror==null) {
 								logerror = getErrorLogHandler(errorLogKey);
 							}
 							if(logerror!=null) {
 								logerror.write(stmtStr+";\n");
 							}
-							countError++;
-							countExec++;
 							logStmt.error(message);
 							if(failonerror) {
 								if(logerror!=null) { logerror.close(); }
@@ -160,6 +161,7 @@ public class StmtProc extends AbstractFailable implements Executor {
 				countOk++;
 			}
 			catch(SQLException e) {
+				//logError(errorLogKey, stmtStr+";\n");
 				if(logerror==null) {
 					logerror = getErrorLogHandler(errorLogKey);
 				}
@@ -202,6 +204,8 @@ public class StmtProc extends AbstractFailable implements Executor {
 				+" [file = '"+file.getAbsolutePath()+"']");
 		if(logerror!=null) {
 			logerror.close();
+		}
+		if(countError>0) {
 			log.warn(""+countError+" erroneous statements logged");
 			//log.warn(""+countError+" erroneous statements in '"+errorLogFilePath+"'");
 		}
@@ -471,5 +475,15 @@ public class StmtProc extends AbstractFailable implements Executor {
 	public void setDefaultFileEncoding(String encoding) {
 		defaultInputEncoding = encoding;
 	}
+	
+	/*
+	void logError(String logKey, String message) throws IOException {
+		try(Writer logerror = getErrorLogHandler(logKey)) {
+			if(logerror!=null) {
+				logerror.write(message);
+			}
+		}
+	}
+	*/
 	
 }
