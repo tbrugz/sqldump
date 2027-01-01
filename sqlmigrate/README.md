@@ -49,6 +49,8 @@ As shown in [doc/sqlmigrate.template.properties](doc/sqlmigrate.template.propert
 * `dry-run` - simulates a task without performing any change in the database (`false` by default)
 * `failonerror` - abort with an exception on errors (`true` by default)
 * `scripts-charset` - charset of the scripts (`UTF-8` by default)
+* `replace-placeholders` - enable `${prop}` substitution from loaded properties in `.sql` scripts (`false` by default)
+* `replace-placeholders.fail-on-unresolved` - fail if any `${...}` placeholder remains unresolved when `replace-placeholders=true` (`true` by default)
 
 
 versions, script syntax & locations
@@ -63,6 +65,15 @@ A script version is a sequence of integers separated by dots (`.`) or hyphens (`
 Files (and subdirectories when recursive scanning is enabled) whose names start with `.` or `_` are ignored.
 
 A `.sql` migration file is tokenized into statements and executed on the database. A `.properties` file is processed as an sqlrun-importer (for importing `.csv` & `.xls`/`.xlsx` files).
+
+### placeholder / variable substitution (opt-in)
+
+When `sqlmigrate.replace-placeholders=true`, `${prop}` placeholders in `.sql` scripts (versioned, repeatable, and `.down.sql`) are substituted before execution using `ParametrizedProperties.replaceProps(sql, papp)`:
+
+- Resolves any property already loaded in `sqlmigrate` (from the properties file, `@includes`, `-D<key>=<value>`, or `sqlmigrate.*` settings like `${sqlmigrate.schema-name}`)
+- Supports fallback chains (`${schema|sqlmigrate.schema-name}`) and environment variables (`${env.APP_ENV}`)
+- Checksums (`crc32`) are computed on the raw script before substitution so the same script validates identically across environments
+- Unresolved placeholders fail fast by default (`sqlmigrate.replace-placeholders.fail-on-unresolved=true`); set to `false` to warn and leave literal `${...}` untouched
 
 ### locations (`filesystem:` & `classpath:`)
 

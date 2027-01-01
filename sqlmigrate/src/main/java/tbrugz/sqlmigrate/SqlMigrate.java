@@ -15,6 +15,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.naming.NamingException;
 
@@ -28,6 +30,7 @@ import tbrugz.sqldump.sqlrun.tokenzr.Tokenizer;
 import tbrugz.sqldump.sqlrun.tokenzr.TokenizerStrategy;
 import tbrugz.sqldump.sqlrun.tokenzr.TokenizerUtil;
 import tbrugz.sqldump.util.ConnectionUtil;
+import tbrugz.sqldump.util.ParametrizedProperties;
 import tbrugz.sqldump.util.Utils;
 import tbrugz.sqlmigrate.util.ImporterUtils;
 import tbrugz.sqlmigrate.util.SchemaUtils;
@@ -63,6 +66,8 @@ public class SqlMigrate extends BaseExecutor {
 	public static final String PROP_LOCK_TABLE = PRODUCT_NAME + "." + "lock-table";
 	public static final String PROP_LOCK_WAIT_SECONDS = PRODUCT_NAME + "." + "lock-wait-seconds";
 	public static final String PROP_INSTALLED_BY = PRODUCT_NAME + "." + "installed-by";
+	public static final String PROP_REPLACE_PLACEHOLDERS = PRODUCT_NAME + "." + "replace-placeholders";
+	public static final String PROP_PLACEHOLDERS_FAIL_ON_UNRESOLVED = PRODUCT_NAME + "." + "replace-placeholders.fail-on-unresolved";
 	public static final String PROP_CHARSET = PRODUCT_NAME + "." + "scripts-charset";
 
 	static final String DEFAULT_MIGRATION_TABLE = "SQLMIGRATE_HISTORY"; //"sqlmigrate_history"; //"sqlm_changelog";
@@ -123,9 +128,12 @@ public class SqlMigrate extends BaseExecutor {
 	static final boolean DEFAULT_REPAIR_RELEASE_LOCK = false;
 	static final boolean DEFAULT_USE_LOCK = false;
 	static final boolean DEFAULT_RECURSIVE = false;
+	static final boolean DEFAULT_REPLACE_PLACEHOLDERS = false;
+	static final boolean DEFAULT_FAIL_ON_UNRESOLVED_PLACEHOLDERS = true;
 	static final int DEFAULT_LOCK_WAIT_SECONDS = 0;
 	static final long LOCK_POLL_INTERVAL_MS = 250L;
 	static final int MAX_INSTALLED_BY_LEN = 100;
+	static final Pattern PLACEHOLDER_PATTERN = Pattern.compile("\\$\\{([^}]+)\\}");
 	
 	// common properties
 	MigrateAction action = null;
@@ -163,6 +171,10 @@ public class SqlMigrate extends BaseExecutor {
 	// audit properties
 	String installedBy = null;
 	boolean installedBySet = false;
+
+	// placeholder properties
+	boolean replacePlaceholders = DEFAULT_REPLACE_PLACEHOLDERS;
+	boolean failOnUnresolvedPlaceholders = DEFAULT_FAIL_ON_UNRESOLVED_PLACEHOLDERS;
 
 	@Override
 	public Log getLogger() {
@@ -272,6 +284,8 @@ public class SqlMigrate extends BaseExecutor {
 			String trimmed = installedByProp.trim();
 			installedBy = trimmed.isEmpty() ? null : trimmed;
 		}
+		replacePlaceholders = Utils.getPropBool(papp, PROP_REPLACE_PLACEHOLDERS, DEFAULT_REPLACE_PLACEHOLDERS);
+		failOnUnresolvedPlaceholders = Utils.getPropBool(papp, PROP_PLACEHOLDERS_FAIL_ON_UNRESOLVED, DEFAULT_FAIL_ON_UNRESOLVED_PLACEHOLDERS);
 		charset = papp.getProperty(PROP_CHARSET, DataDumpUtils.CHARSET_UTF8);
 	}
 	
@@ -543,6 +557,8 @@ public class SqlMigrate extends BaseExecutor {
 		lockWaitSeconds = DEFAULT_LOCK_WAIT_SECONDS;
 		installedBy = null;
 		installedBySet = false;
+		replacePlaceholders = DEFAULT_REPLACE_PLACEHOLDERS;
+		failOnUnresolvedPlaceholders = DEFAULT_FAIL_ON_UNRESOLVED_PLACEHOLDERS;
 	}
 	
 	void doSetupBaseline() throws SQLException, FileNotFoundException, IOException {
@@ -1827,6 +1843,34 @@ public class SqlMigrate extends BaseExecutor {
 		executeScript(ScriptSource.of(new File(dir, script)));
 	}
 
+	static List<String> findUnresolvedPlaceholders(String sql) {
+		List<String> unresolved = new ArrayList<>();
+		if(sql==null || sql.indexOf("${") < 0) {
+			return unresolved;
+		}
+		Matcher m = PLACEHOLDER_PATTERN.matcher(sql);
+		while(m.find()) {
+			unresolved.add(m.group(1));
+		}
+		return unresolved;
+	}
+
+	String replacePlaceholders(String sql, String script) {
+		String replaced = ParametrizedProperties.replaceProps(sql, papp);
+		List<String> unresolved = findUnresolvedPlaceholders(replaced);
+		if(!unresolved.isEmpty()) {
+			String message = "unresolved placeholder(s) in script '"+script+"': "+unresolved;
+			if(failOnUnresolvedPlaceholders) {
+				log.error(message);
+				throw new IllegalStateException(message);
+			}
+			else {
+				log.warn(message);
+			}
+		}
+		return replaced;
+	}
+
 	/*
 	 * see also: tbrugz.sqldump.sqlrun.StmtProc.execFile()
 	 */
@@ -1843,6 +1887,15 @@ public class SqlMigrate extends BaseExecutor {
 					//replacing ${...} parameters
 					sql = ParametrizedProperties.replaceProps(sql, papp);
 				}*/
+				if(replacePlaceholders) {
+					try {
+						sql = replacePlaceholders(sql, script);
+					}
+					catch(IllegalStateException e) {
+						ConnectionUtil.doRollbackIfNotAutocommit(conn);
+						throw e;
+					}
+				}
 				try {
 					updateCount += st.executeUpdate(sql);
 				}
