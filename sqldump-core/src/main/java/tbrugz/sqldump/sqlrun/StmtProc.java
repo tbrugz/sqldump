@@ -48,17 +48,22 @@ public class StmtProc extends AbstractFailable implements Executor {
 	static final String PROP_SQLTOKENIZERCLASS = "sqlrun.sqltokenizerclass";
 	static final String PROP_USE_PREPARED_STATEMENT = "sqlrun.usepreparedstatement";
 	static final String PROP_USE_SAVEPOINT = "sqlrun.use-savepoint";
+	public static final String PROP_REPLACE_PLACEHOLDERS = "sqlrun.replace-placeholders";
+	public static final String PROP_PLACEHOLDERS_FAIL_ON_UNRESOLVED = "sqlrun.replace-placeholders.fail-on-unresolved";
 	
 	//suffixes
 	static final String SUFFIX_ESCAPE_BACKSLASHED_APOS = "escapebackslashedapos";
 	
 	static final boolean DEFAULT_USE_BATCH_UPDATE = false;
 	static final boolean DEFAULT_ESCAPE_BACKSLASHED_APOS = false;
+	static final boolean DEFAULT_REPLACE_PLACEHOLDERS = true;
+	static final boolean DEFAULT_FAIL_ON_UNRESOLVED_PLACEHOLDERS = true;
 	static final long DEFAULT_BATCH_SIZE = 1000L;
 	static final long DEFAULT_LOG_EACH_X_INPUT_ROWS = 1000L;
 
 	boolean usePreparedStatement = true;
-	boolean replacePropsOnFileContents = true; //XXX: add prop for 'replacePropsOnFileContents'
+	boolean replacePropsOnFileContents = DEFAULT_REPLACE_PLACEHOLDERS;
+	boolean failOnUnresolvedPlaceholders = DEFAULT_FAIL_ON_UNRESOLVED_PLACEHOLDERS;
 	boolean rollbackOnError = true; //XXX: add prop for 'rollbackOnError'?
 	boolean useSavepoint = true;
 	
@@ -127,6 +132,29 @@ public class StmtProc extends AbstractFailable implements Executor {
 				if(replacePropsOnFileContents) {
 					//replacing ${...} parameters
 					stmtStr = ParametrizedProperties.replaceProps(stmtStr, papp);
+					List<String> unresolved = ParametrizedProperties.findUnresolvedPlaceholders(stmtStr);
+					if(!unresolved.isEmpty()) {
+						String message = "unresolved placeholder(s) in file '"+file+"': "+unresolved;
+						if(failOnUnresolvedPlaceholders) {
+							if(logerror==null) {
+								logerror = getErrorLogHandler(errorLogKey);
+							}
+							if(logerror!=null) {
+								logerror.write(stmtStr+";\n");
+							}
+							countError++;
+							countExec++;
+							logStmt.error(message);
+							if(failonerror) {
+								if(logerror!=null) { logerror.close(); }
+								throw new ProcessingException(message);
+							}
+							continue;
+						}
+						else {
+							logStmt.warn(message);
+						}
+					}
 				}
 				urowsTotal += execStatementInternal(stmtStr, procId);
 				countOk++;
@@ -217,6 +245,23 @@ public class StmtProc extends AbstractFailable implements Executor {
 	
 	public int execStatement(String stmtStr, String procId) throws IOException {
 		setupProperties(procId);
+		if(replacePropsOnFileContents && stmtStr!=null) {
+			if(papp!=null) {
+				stmtStr = ParametrizedProperties.replaceProps(stmtStr, papp);
+			}
+			List<String> unresolved = ParametrizedProperties.findUnresolvedPlaceholders(stmtStr);
+			if(!unresolved.isEmpty()) {
+				String message = "unresolved placeholder(s) in statement [execId="+procId+"]: "+unresolved;
+				if(failOnUnresolvedPlaceholders) {
+					logStmt.error(message);
+					if(failonerror) { throw new ProcessingException(message); }
+					return 0;
+				}
+				else {
+					logStmt.warn(message);
+				}
+			}
+		}
 		try {
 			long initTime = System.currentTimeMillis();
 			
@@ -388,6 +433,8 @@ public class StmtProc extends AbstractFailable implements Executor {
 			log.info("not using prepared statements [prop '"+PROP_USE_PREPARED_STATEMENT+"']");
 		}
 		useSavepoint = Utils.getPropBool(papp, PROP_USE_SAVEPOINT, useSavepoint);
+		replacePropsOnFileContents = Utils.getPropBool(papp, PROP_REPLACE_PLACEHOLDERS, DEFAULT_REPLACE_PLACEHOLDERS);
+		failOnUnresolvedPlaceholders = Utils.getPropBool(papp, PROP_PLACEHOLDERS_FAIL_ON_UNRESOLVED, DEFAULT_FAIL_ON_UNRESOLVED_PLACEHOLDERS);
 		
 		this.papp = papp;
 	}

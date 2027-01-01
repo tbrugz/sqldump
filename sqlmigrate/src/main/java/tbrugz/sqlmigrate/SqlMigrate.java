@@ -15,8 +15,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import javax.naming.NamingException;
 
@@ -133,7 +131,6 @@ public class SqlMigrate extends BaseExecutor {
 	static final int DEFAULT_LOCK_WAIT_SECONDS = 0;
 	static final long LOCK_POLL_INTERVAL_MS = 250L;
 	static final int MAX_INSTALLED_BY_LEN = 100;
-	static final Pattern PLACEHOLDER_PATTERN = Pattern.compile("\\$\\{([^}]+)\\}");
 	
 	// common properties
 	MigrateAction action = null;
@@ -1843,21 +1840,9 @@ public class SqlMigrate extends BaseExecutor {
 		executeScript(ScriptSource.of(new File(dir, script)));
 	}
 
-	static List<String> findUnresolvedPlaceholders(String sql) {
-		List<String> unresolved = new ArrayList<>();
-		if(sql==null || sql.indexOf("${") < 0) {
-			return unresolved;
-		}
-		Matcher m = PLACEHOLDER_PATTERN.matcher(sql);
-		while(m.find()) {
-			unresolved.add(m.group(1));
-		}
-		return unresolved;
-	}
-
 	String replacePlaceholders(String sql, String script) {
 		String replaced = ParametrizedProperties.replaceProps(sql, papp);
-		List<String> unresolved = findUnresolvedPlaceholders(replaced);
+		List<String> unresolved = ParametrizedProperties.findUnresolvedPlaceholders(replaced);
 		if(!unresolved.isEmpty()) {
 			String message = "unresolved placeholder(s) in script '"+script+"': "+unresolved;
 			if(failOnUnresolvedPlaceholders) {

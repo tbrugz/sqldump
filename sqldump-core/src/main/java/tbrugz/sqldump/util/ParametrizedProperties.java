@@ -4,7 +4,9 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.regex.Matcher;
@@ -56,6 +58,7 @@ public class ParametrizedProperties extends Properties {
 	static final String ENVPROPKEY_PREPEND = "env.";
 
 	static final String PROPFILEBASEDIR_PATTERN = Pattern.quote("${"+PROP_PROPFILEBASEDIR+"}");
+	static final Pattern PLACEHOLDER_PATTERN = Pattern.compile("\\$\\{([^}]+)\\}");
 	static final String SYS_USER_HOME_PROP = Pattern.quote("${"+SYSPROPKEY_USER_HOME+"}");
 	static final String SYS_USER_HOME_VALUE = Matcher.quoteReplacement(""+System.getProperty(SYSPROPKEY_USER_HOME));
 	static final String SYS_USER_DIR_PROP = Pattern.quote("${"+SYSPROPKEY_USER_DIR+"}");
@@ -243,6 +246,18 @@ public class ParametrizedProperties extends Properties {
 		}
 		String ret = sb.toString();
 		return ret;
+	}
+
+	public static List<String> findUnresolvedPlaceholders(String s) {
+		List<String> unresolved = new ArrayList<>();
+		if(s==null || s.indexOf("${") < 0) {
+			return unresolved;
+		}
+		Matcher m = PLACEHOLDER_PATTERN.matcher(s);
+		while(m.find()) {
+			unresolved.add(m.group(1));
+		}
+		return unresolved;
 	}
 	
 	//XXX: make non-static?
