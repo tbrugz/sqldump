@@ -49,6 +49,7 @@ import tbrugz.sqldump.sqlrun.CSVImportTest;
 import tbrugz.sqldump.sqlrun.FailoverTest;
 import tbrugz.sqldump.sqlrun.SQLRunAndDumpTest;
 import tbrugz.sqldump.sqlrun.SQLRunMainTest;
+import tbrugz.sqldump.sqlrun.SQLRunPropertiesTest;
 import tbrugz.sqldump.sqlrun.SQLTokenizersTest;
 import tbrugz.sqldump.sqlrun.SQLTokenizerFileTest;
 import tbrugz.sqldump.sqlrun.SqlImportTest;
@@ -121,6 +122,7 @@ import tbrugz.sqldump.util.StringUtilsTest;
 	FailoverTest.class,
 	StmtExecTest.class,
 	SQLRunMainTest.class,
+	SQLRunPropertiesTest.class,
 
 	//diff
 	DiffFromJAXB.class,

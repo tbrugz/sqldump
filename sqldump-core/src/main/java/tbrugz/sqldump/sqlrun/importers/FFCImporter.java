@@ -9,7 +9,7 @@ import tbrugz.sqldump.util.Utils;
 
 public class FFCImporter extends AbstractImporter {
 
-	static final String SUFFIX_COLUMNSIZES = ".columnsizes";
+	static final String SUFFIX_COLUMNSIZES = "columnsizes";
 	
 	static final String[] FFC_AUX_SUFFIXES = {
 		SUFFIX_COLUMNSIZES

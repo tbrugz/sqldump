@@ -315,7 +315,7 @@ public class SQLRun implements tbrugz.sqldump.def.Executor {
 				catch(FileNotFoundException e) {
 					log.warn("file not found: "+e);
 					log.debug("file not found", e);
-					if(failonerror) {
+					if(execFailOnError) {
 						throw new ProcessingException(e);
 					}
 				}
@@ -527,7 +527,7 @@ public class SQLRun implements tbrugz.sqldump.def.Executor {
 		if(assertsChecked==0) {
 			String message = "no assert property defined?";
 			log.warn(message);
-			if(failonerror) {
+			if(execFailOnError) {
 				throw new ProcessingException(message);
 			}
 		}
